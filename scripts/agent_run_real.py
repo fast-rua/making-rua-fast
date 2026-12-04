@@ -234,6 +234,7 @@ PLANNER_MD = os.path.join(ROOT, "docs", "PLANNER.md")      # --planner: named in
 PLANNER_POINTER = ("# Motion planner\n\n`import planner` reaches a cuRobo V2 motion planner (collision-free paths "
                    "through a voxel world built from depth). Its manual is `{code}/docs/PLANNER.md` and its "
                    "examples are in `{code}/planner/examples/`; read them when a plain `r.move` is not enough.")
+CODEX_RULES_MD = os.path.join(ROOT, "docs", "agent", "CODEX_RULES.md")  # --pi-codex-rules: Codex 0.165's rules, verbatim
 DISCIPLINE_MD = os.path.join(ROOT, "docs", "agent", "DISCIPLINE.md")  # --pi-discipline: before AGENTS.md's task
 # --pipelined: the manual's action example starts its action as the queue does (the sections above say to queue)
 MANUAL_START_EXAMPLE = ("kernel.start(grasp)               # returns at once; next call: kernel.action().stop(), "
@@ -697,7 +698,7 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
-              planner: bool = False, vision: bool = False, discipline: bool = False) -> str:
+              planner: bool = False, vision: bool = False, discipline: bool = False, codex_rules: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -785,6 +786,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
         text = text.rstrip("\n") + "\n\n" + PLANNER_POINTER.format(code=ar.CODE) + "\n"
     if discipline:                                       # Pi: the general discipline, before everything else
         text = open(DISCIPLINE_MD).read() + text
+    if codex_rules:                                      # Pi: Codex's general rules, before everything else
+        text = open(CODEX_RULES_MD).read() + text
     return text
 
 
@@ -1711,6 +1714,10 @@ def main():
                     help="--agent pi: docs/agent/DISCIPLINE.md (a general way of working, no task knowledge) before "
                          "AGENTS.md's task, on by default (stack_bowls seeds 0-4: 4/5 with it, 2/5 without); its "
                          "SHA-256 is in meta.json; --no-pi-discipline leaves it out")
+    ap.add_argument("--pi-codex-rules", action="store_true",
+                    help="--agent pi: docs/agent/CODEX_RULES.md before AGENTS.md: Codex 0.165's own rules for working, "
+                         "verbatim (Autonomy and persistence; three general rules; steering), its CLI and coding "
+                         "rules left out; its SHA-256 is in meta.json")
     ap.add_argument("--planner", action="store_true",
                     help="ORA's cuRobo V2 planner service for the agent (scripts/planner_service.py, docs/PLANNER.md): "
                          "started outside the sandbox, reached through one socket, every call logged in "
@@ -1792,7 +1799,7 @@ def main():
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                         playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision,
-                              discipline=pi and a.pi_discipline))
+                              discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -2065,11 +2072,13 @@ def main():
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                               playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision,
-                              discipline=pi and a.pi_discipline))
+                              discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md")),
                              "discipline": ({"file": os.path.relpath(DISCIPLINE_MD, ROOT), "sha256": hashlib.sha256(
-                                 open(DISCIPLINE_MD, "rb").read()).hexdigest()} if pi and a.pi_discipline else None)}
+                                 open(DISCIPLINE_MD, "rb").read()).hexdigest()} if pi and a.pi_discipline else None),
+                             "codex_rules": ({"file": os.path.relpath(CODEX_RULES_MD, ROOT), "sha256": hashlib.sha256(
+                                 open(CODEX_RULES_MD, "rb").read()).hexdigest()} if pi and a.pi_codex_rules else None)}
         for gd in (None, history):
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
             ar.git(ws, "add", "AGENTS.md", git_dir=gd)
