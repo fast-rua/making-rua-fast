@@ -58,9 +58,11 @@ GRIP_OVERLOAD = 1.5              # guard: a gripper above this x its force limit
 GRIP_OVERLOAD_S = 0.3            #   blocked: it is relaxed (no stiffness) until its next command
 DEFAULT_MAX_TRAVEL = 0.30        # move_at without max_travel stops here
 SETTLE_POS_M = 0.004             # a move is done when the TCP is this close to its reference ...
-SETTLE_SPEED = 0.05              # ... and no arm joint moves faster than this (rad/s), or 0.5 s after the reference
+SETTLE_SPEED = 0.05              # ... and no arm joint moves faster than this (rad/s), or SETTLE_MAX_S after the reference
+SETTLE_MAX_S = 1.0               # (real cell 2026-12-04: a line's end error is 4-11 mm as its reference ends and 2-4 mm
+                                 #  0.5-1 s later, with the settle bias; at 0.5 s the Result read the arm before that)
 SHORT_TOLERANCE_M = 0.030        # defaults of desc["short_tolerance_m"] and desc["blocked_along_m"]: a move that
-BLOCKED_ALONG_M = 0.015          # arrives with the measured TCP farther than these from its end (in all, or short of
+BLOCKED_ALONG_M = 0.025          # arrives with the measured TCP farther than these from its end (in all, or short of
                                  # it along the way it moved) ends "short" / "blocked", not "reached" (_end_reason)
 END_DIRECTION_M = 0.005          # a move shorter than this has no direction to fall short along
 ACC_FILTER = 0.2                 # low-pass gain of the measured joint acceleration (per 4 ms tick)
@@ -2235,7 +2237,7 @@ class Controller:
             settled = all(np.linalg.norm(self.T_nom[a][:3, 3] - self.T[a][:3, 3]) < SETTLE_POS_M
                           and np.abs(self._arm(self.m.dq, a)).max() < SETTLE_SPEED for a in cmd.arms) \
                 if cmd.arms else True
-            if settled or self.t - cmd.t0 > getattr(cmd, "_t_done", self.t - cmd.t0) + 0.5:
+            if settled or self.t - cmd.t0 > getattr(cmd, "_t_done", self.t - cmd.t0) + SETTLE_MAX_S:
                 self._done(cmd, self._end_reason(cmd) if reason == "reached" else reason)
             elif not hasattr(cmd, "_t_done"):
                 cmd._t_done = self.t - cmd.t0
