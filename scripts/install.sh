@@ -22,7 +22,7 @@ echo "== i2rt v1.4.0 in $H/i2rt"
 echo "== Python 3.11 venv in $H/.venv"
 [ -d .venv ] || uv venv -q --python 3.11 .venv
 PY=$H/.venv/bin/python
-uv pip install -q --python "$PY" numpy scipy "mujoco>=3.2" ruckig pillow pytest \
+uv pip install -q --python "$PY" numpy scipy "mujoco==3.17.0" ruckig pillow pytest \
     "opencv-python-headless==4.11.0.86" "imageio-ffmpeg==0.6.0"
 uv pip install -q --python "$PY" --no-deps -e i2rt
 uv pip install -q --python "$PY" "mink>=0.0.13" "qpsolvers[quadprog]==4.7.1" "pyyaml>=6.0.0" "pydantic>=2.0"

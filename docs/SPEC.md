@@ -1,0 +1,481 @@
+# ORA-Pico: a minimal asynchronous baseline for the YAM station (`ora-async-pi`)
+
+**Status:** spec, 2026-12-03. Owner: freemty. Implementation repository: `ora-async-pi` (to be created in Phase 0).
+Supersedes the withdrawn ORA-based draft (`docs/design/ora-pico-realtime.md` on `yuanbo/ora-pico-realtime`).
+
+**Decision.** The asynchronous YAM runtime is not built by converting ORA's synchronous stack. It starts from
+`making-rua-fast` as it is, in a repository of its own, with these changes:
+
+- the Pi agent core in place of Codex;
+- the first comparison on the real wall clock (robotd `--realtime`); a charged clock, which makes model speed a
+  parameter, comes after it (Phase 2b);
+- ORA's `stack_bowls` and its scoring.
+
+ORA is a pinned library. Everything after the baseline is added one piece at a time and measured against it.
+
+---
+
+## 1. Why a new baseline
+
+Four groups of overnight runs on ORA's typed code mode (A–D, 2026-12-02/03, `stack_bowls`, DeepSeek on B200)
+queued an action ahead of the running one 0 times. Even after the queue-first note reached the model (D1,
+`09cb6a24f`), it was 0 of 20 boundaries. The model's pattern stayed "queue one action, wait, next".
+
+The structural reason is in the queue itself: ORA's `robot.queue([...])` takes fixed-argument steps, not code. So no
+step whose arguments depend on how the running step ends can be queued. Two more costs come from the synchronous
+base:
+
+- an observation publish between sub-steps (about 240 ms each in `ora-play-play-02e2ae4d2957`);
+- one single-threaded Supervisor that every action passes. "Deferred code steps" on top of it would need re-entrancy
+  it does not have.
+
+`making-rua-fast` is the runtime this would converge to, and it already runs the same robot. Facts:
+
+- upstream `fast-rua/making-rua-fast`, Apache-2.0;
+- local clone `~/yuanbo/yam-data/ref/making-rua-fast` at `1162e7d`;
+- robot: bimanual I2RT YAM, with a MuJoCo station scene and a real `i2rt` backend.
+
+| Part | Where | Lines | What it does |
+|---|---|---|---|
+| driver | `robotd/` (`server.py`, `core/controller.py`, `backends/`) | ~8.0k | 250 Hz fast tick (4 ms); references (Ruckig goal, spline path, velocity, gripper); PD law; `until`/`on`/`then` conditions; per-tick guards: joint tracking clip, effort stop, gripper overload, workspace fence with planar speed cap, whole-gripper floor (`core/floor.py`), arm separation (`core/separation.py`); request and tick recorder |
+| sim backend | `robotd/backends/mujoco_sim.py` | 651 | lockstep by default; `realtime=True` paces `advance()` to the wall clock (`_pace`, late-tick counts); cameras rendered on one EGL thread outside the physics lock; object poses only through the evaluator (`--control-addr`) and a developer-only `dev_truth` op |
+| cameras | `robotd/camerad.py` | 267 | separate process for the real cell's RealSense grabs |
+| client | `robot/` (`__init__`, `kernel`, `when`, `watch`, `viz`, `runner`) | ~5.4k | the agent's API; resident kernel with `kernel.queue(fn)`, `replace_from`, `planned_end()`, `after_motion` hooks, zero-gap handoff (next action first, then the report), drop-on-failure |
+| harness | `scripts/agent_run.py`, `agent_run_real.py`, `agent/codex_driver.py`, `run_log.py`, `profile_run.py` | ~5.4k | bwrap sandbox, egress proxy, `AGENTS.md` from `docs/MANUAL.md`, action reports pushed into the running turn (`ActionEvents`), `look_if_idle` (`--pipelined`), image pruning, run log and profile |
+
+The per-tick safety guards a Supervisor-free design needs already exist in `robotd/core/controller.py`.
+
+## 2. The comparison this repository exists to make
+
+Every comparison is between arms of this one system. The first one, and the model for later ones:
+
+| | |
+|---|---|
+| Task | `stack_bowls`, simulated station, seeds 0–4 |
+| Arms | `--pipelined` on (`kernel.queue(fn)` + `look_if_idle`) vs off (`kernel.start`, one action at a time) |
+| Clock | real wall clock: robotd `--realtime`, so model time costs robot time as on the cell |
+| Model | DeepSeek through one provider for every run (3.3) |
+| Runs | ≥ 5 per arm, interleaved on/off, same host, same hours (the endpoint's latency changes over a day) |
+| Reported | ORA check parts and rubric level; wall time; arm moving share; actions started while another ran (queued ahead); gap between consecutive actions; model calls; per-call model latency (TTFT and total, median and p90) per arm, so a difference in endpoint latency between arms is visible; episodes cut by a budget, separately |
+
+ORA's D version (`09cb6a24f`) is a historical reference only. Its numbers came from B200 on a different clock and
+are not a gate.
+
+## 3. Changes to the fork
+
+### 3.1 Agent driver: Pi outside the sandbox, commands inside
+
+Replace `scripts/agent/codex_driver.py` (921 lines; `codex app-server --stdio`) with `scripts/agent/pi_driver.py`.
+It keeps `CodexDriver`'s interface (`start`, `deliver`, `poll_inbox`, `finished`, `maybe_prune`, `close`), so
+`agent_run_real.py` changes only where it constructs the driver.
+
+- **Pi version and mode.** Pi RPC mode (`pi --mode rpc`, `@earendil-works/pi-coding-agent` 1.3.0, the version ORA
+  pins), JSONL on stdio.
+- **Upstream already ran Pi.** `scripts/agent_run.py` has an `--agent pi` path: Pi 1.3.0 in Codex's place,
+  headless (`--mode json`, no steering), on `deepseek-ai/DeepSeek-V4.1-Flash-1017` with the request shape of ORA's Pi
+  provider. Its helper files are not in the public release: `pi_shell.sh`, `pi_guard.js`, `pi_images.js`,
+  `pi_timeout.js` and `pi_length.js`. They are, respectively:
+  - commands in the sandbox;
+  - write/edit confined to the workspace;
+  - the image cap;
+  - the 600 s bash limit;
+  - a retry after a reply that spent all its tokens on reasoning.
+
+  **First step of track A:** get those files from the upstream authors (same `fast-rua` organisation) or fs-mbz.
+  Only what is missing is rewritten. Track A's own work is then the steered driver below, in place of `--mode json`.
+
+**The driver contract: Pi's `steer` is not Codex's `turn/steer`.** Checked in Pi 1.3.0
+(`core/agent-session.js` `_queueUserInput`, `pi-agent-core` `agent.js`):
+
+- `steer` sent while Pi is idle only queues the message and returns `"queued"`. It starts no turn. Codex's
+  `turn/steer` carries `expectedTurnId`, fails when the turn has ended, and `codex_driver.deliver` then starts a
+  new turn. The same race in Pi leaves an action report unread and the agent asleep.
+- Pi's steering queue hands over one message per turn by default (`one-at-a-time`). Its queue also survives an
+  `abort`, and is injected after the next instruction.
+- ORA's own Pi runtime met both and keeps reports out of Pi's steering queue altogether (`ora-pi/src/play/background.ts`,
+  header comment).
+
+So `pi_driver.py` must:
+
+1. **Track the agent's state** from the RPC event stream (`agent_start` / `agent_end`), not assume it.
+2. **Deliver an event by that state:**
+   - idle → `prompt` (it starts a turn);
+   - running → hold it in the driver's own pending list.
+3. **Hand pending events over in one piece.** An extension on the `context` event adds every pending event, as one
+   user message with their images, to the next model request, and the driver marks them delivered when that
+   request is sent (ORA's `background.ts` approach). Pi's `steer` queue is not used.
+4. **Close the race:** on `agent_end`, if anything is still pending (it arrived after the last request was built),
+   send it with `prompt` at once.
+5. **Log each event** with how it was delivered (`in_turn` or `new_turn`) and when, in the `ActionEvents` delivery
+   log.
+
+| Codex app-server (today) | Pi |
+|---|---|
+| thread start + first turn | `prompt` |
+| `turn/steer` into the running turn | the driver's pending list, added to the next request by the `context` extension |
+| `turn/steer` failing at a turn's end → `turn/start` | `agent_end` with pending events → `prompt` |
+| interrupt | `abort`, then `clear_queue` |
+| `maybe_prune`: a new thread with history reloaded, all but the newest 4 images (+1 `monitor*`) replaced by a note | the same replacement in the `context` extension, in every request, with no restart (logic from `codex_driver.prune_images`) |
+| Codex rollout as the agent record | Pi's session JSONL, read by `run_log.py` |
+
+- **Where Pi runs (first comparison).** Inside the outer bwrap sandbox, as upstream's `--agent pi` did, with the
+  model reached through upstream's egress proxy. This is the quickest path, and it is what upstream measured.
+- **Pi moves out of the sandbox before Phase 2b and the real cell.** Pi then runs on the host with the key, and only
+  the commands run in bwrap:
+  - Pi's `bash` uses a `spawnHook` that wraps each command in the sandbox;
+  - the resident kernel stays in a long-lived sandbox and is reached through its socket.
+
+  This removes the credential-in-sandbox shortcut that the upstream README lists, and it gives the charged clock a
+  gate the agent's code cannot reach.
+- **Tools** are Pi's own (`bash`, `read`, `write`, `edit`). The agent's commands are unchanged
+  (`python -m robot.kernel <<'PY' ... PY`).
+- **Images:**
+  - Programs print the images they showed as `[views] [...paths]` (`docs/MANUAL.md`). Codex opened them with its
+    built-in `view_image`; Pi's `read` returns an image block for a PNG.
+  - Neither the template nor the manual names `view_image`. Check whether Pi's built-in system prompt is enough for
+    the model to `read` those paths. If not, add one line to `AGENTS.md.template` ("open a `[views]` path with
+    `read`").
+  - Pushed action reports carry their images already (`ActionEvents`).
+
+### 3.2 Charged clock (Phase 2b, after the first comparison)
+
+Not needed for the first comparison, which runs on the wall clock. It is built after it, so that results stop
+depending on the endpoint's speed. It needs more than robotd: the kernel and the profile use the wall clock today.
+
+- **Robot time in the client and profile:**
+  - **Kernel** (`robot/kernel.py`): `Action.t0`/`t1`/`elapsed`, `_watchdog`, `actions.json`'s `deadline` and the
+    durations in reports (`done in 9.8 s`) all use `time.time()`. Under a held clock a slow model call would let the
+    watchdog stop a held action, and reports would count model time as motion time. They move to robotd's clock
+    `t`, which the kernel reads from its connection.
+  - **Profile** (`scripts/profile_run.py`): it intersects spans in wall time; it moves to robot time.
+- **Idle is not held.** When Pi is idle, waiting for a pushed event, the world runs paced to the wall clock (table
+  below). An action running while the agent waits therefore ends and pushes its report, as on the real robot. A
+  rule that held the world whenever no model call or tool ran would deadlock exactly there.
+
+A third pacing mode for robotd's simulated backend, next to lockstep and realtime: `--clock charged`.
+
+- **Why lockstep and realtime are not enough.**
+  - Lockstep cannot measure overlap. A queued action's blocking calls tick the world at CPU speed while the model
+    thinks, so motion becomes free.
+  - Realtime measures overlap, but the result depends on the endpoint's speed, which varies between providers and
+    hours.
+- **Semantics.** World time passes only by charges:
+
+  | When | What happens to world time |
+  |---|---|
+  | Model is generating | Held: the control loop does not tick |
+  | Model response ends | Advances by `ttft_s + output_tokens / tps` (output tokens include reasoning tokens). The tick loop runs normally during the grant: kernel threads see motions end, queued actions start and reports are made inside it, as on the real robot (the piecewise behaviour of ORA `01b31c364`). The grant is paced at `--charge-pace` × wall speed (default 1.0), so the kernel's handoff timing is the same as in realtime |
+  | Tool call running, or Pi idle (turn over, waiting for a pushed event) | Runs paced to the wall clock, as in realtime |
+
+- **Mechanism.**
+  - A clock gate in robotd's control loop, in front of `backend.advance()`, with three states: `held`, `granted(dt)`
+    and `running`.
+  - It is driven only through the episode's `--control-addr` socket (`clock_hold`, `clock_grant {dt}`,
+    `clock_run`), which is outside the sandbox.
+  - A Pi extension in the host Pi process sends `clock_hold` on `before_provider_request`. On the assistant's
+    `message_end` it sends `clock_grant` with the usage and awaits it before any tool runs, then sends `clock_run`.
+  - Blocking requests in charged mode wait on the condition variable, as in realtime; they never tick the world
+    themselves.
+- **Recording.** Every hold, grant and run, with world time and wall time, in robotd's recorder
+  (`clock.jsonl`). The profile computes model share and overlap in world time.
+- **Required tests**, from ORA's two failures:
+  - **No deadlock** (`a7c816fa9`): a background action blocked in a motion while the clock is held must not stop a
+    later grant from advancing.
+  - **Piecewise start** (`01b31c364`): an action queued behind one that ends inside a grant starts inside the same
+    grant, and its first command's world time is within one tick plus the kernel handoff of the previous end.
+  - World time at episode end equals the sum of grants plus run-time spans, within 1 tick per transition.
+- **ORA reference code:** `ora/orchestrator/episode/charged_clock.py`, `ora/agent/pi/charged_clock.py`,
+  `ora/environment/backends/yam/charged_world.py` on ORA branch `yuanbo/end-correction-D-keep` (`09cb6a24f`).
+
+### 3.3 Model
+
+- **Provider.** Pi's OpenAI-compatible provider, one per comparison, named in `meta.json`.
+- **Default on M2:** the DeepSeek API, key in an environment variable, endpoint the only egress (Pi is on the host,
+  so the egress proxy is no longer needed for the model).
+- **B200** (`b200_dsk1017_low_16k`, `deepseek-ai/DeepSeek-V4.1-Flash-1017`) is an alternative where its tunnel
+  reaches. Results on one provider are never compared with results on the other.
+- **Which checkpoint:** the API's model is probably not the B200 checkpoint. Record the model id the endpoint
+  reports in every run.
+- **On the wall clock (first comparison)**, the endpoint's latency is part of the result. So both arms run on the
+  same provider, interleaved, in the same hours, and every run records each call's TTFT and total time. Once the
+  charged clock exists (Phase 2b), latency changes only wall time.
+- **Prefer a low-latency endpoint where M2 can reach one** (an internal replica through ora-router, or B200), over
+  the public API, if its latency is steadier.
+- `gpt` through Codex stays available on the unchanged upstream path, for one reference run showing that the fork
+  reproduces upstream overlap. It is in no comparison.
+
+### 3.4 Task: `stack_bowls` with ORA's scoring
+
+- **Bowls:** add `stack_bowls` to `tasks/yam_station.py`: three bowls with the sizes and seeded start places of
+  ORA's `ora/environment/backends/yam/scenes/stack_bowls.py`.
+- **Bowl geometry: port ORA's vessel builder; do not approximate it.**
+  - **The constraint.** ORA's scoring takes an upper bowl as nested when it sits ORA's `nesting_step_m` above the
+    lower within `RESTS_M` = 5 mm.
+  - **How ORA meets it** (`ora/environment/backends/yam/scene_objects.py`):
+    - a floor disc plus `WALL_WEDGES` = 20 convex wall wedges and a visual-only mesh;
+    - wall geoms on their own collision bits (`WALL_CONTYPE, WALL_CONAFFINITY` = 2, 1), so walls do not catch on
+      walls and a bowl's floor slides down into the one below;
+    - `VESSEL_FRICTION` = 0.5.
+  - **What upstream lacks.** Its `Part` (`robotd/robots/yam_station/scene.py`) has neither a mesh nor
+    `contype`/`conaffinity`. So `Part`/`Obj` gain those fields, and ORA's builder is ported with its constants.
+  - **Audit the bits.** Upstream already uses collision bits for the finger pads (`contype=1, conaffinity=1`) and an
+    invisible geom (`contype=0, conaffinity=2`). Check every pair against the walls' bits before trusting a
+    stack.
+  - **Done when** a dropped upper bowl settles at ORA's nesting step within 2 mm.
+- **Fourth camera.** Upstream's simulated station has three cameras (`CAMERAS`: `left_wrist`, `right_wrist`, `top`).
+  The real cell and ORA's physics cell also have `front`, and an oblique view is what tells a bowl resting on a rim
+  from one nested.
+  - Add `front` at the pose ORA's physics station uses, in this track, before Phase 1, so every run of every arm
+    has the same four cameras.
+  - Upstream's own `docs/AGENT_PLAYBOOK.md` already refers to `front`.
+- **Scoring:** the task's check builds ORA `Thing`s from `backend.object_pose` and the bowls' ORA item entries, then
+  calls ORA's pure scoring (poses in, result out, no MuJoCo):
+  - `scenes/checks.py`: the parts behind ORA's "6/6";
+  - `scenes/rubrics.stack_bowls`: the RoboCurve level.
+
+  It runs in robotd's evaluator, outside the sandbox, and is written to `verdict.json`, never returned to the agent.
+- `pick_cube` and `two_cubes` stay, as the smoke and a two-stage check.
+
+### 3.5 Profile
+
+Extend `scripts/profile_run.py` to give every field in section 2's "Reported" row, from:
+
+- robotd's requests (on the wall clock robotd's `t` keeps pace with wall time, so wall-time spans are valid; after
+  Phase 2b, robot time and `clock.jsonl`);
+- the kernel's journal (`queued`/`started`/`ended`/`dropped`);
+- the `ActionEvents` delivery log;
+- the Pi session (usage per call).
+
+Output one JSON per run and a table per comparison.
+
+## 4. ORA's rules, as they hold here
+
+| Rule | How it holds | Remaining gap |
+|---|---|---|
+| No privileged information | Object poses stay in robotd (evaluator, tests); the agent API has none | `dev_truth` is served only with robotd's dev flag: runs start without it, and `meta.json` records the flag |
+| Success from the official boundary | ORA's `checks`/`rubrics` on end-state poses, run by the evaluator | none |
+| Safety on every motion | robotd's per-tick guards and fence, whatever code sends the command | Operator RELEASE/PARK share the agent's socket upstream. Sim only until a separate operator socket exists (Phase 4, 2) |
+| Credentials outside agent code | First comparison: the key is inside the sandbox with Pi, as upstream; only the model endpoint is reachable | Pi moves to the host before Phase 2b and the real cell (3.1) |
+| Model-visible identity | `AGENTS.md` and the client tree hashed into `meta.json` per run | no lock file; a change to either is a commit of its own, named in the comparison |
+| Hash-bound evidence | robotd records, Pi session, `timeline.jsonl` (and `clock.jsonl` after Phase 2b) | `manifest.sha256` at episode end (Phase 3, evidence readers) |
+
+## 5. Phases and parallel tracks
+
+### Phase 0: the fork on M2 (serial, ~0.5 day, gates everything)
+
+1. **Repository.** Create the private repository `ora-async-pi` from upstream `1162e7d`, keeping its history (push
+   the clone to a new private repo; a GitHub fork of a public repository cannot be private). Add a `NOTICE` naming
+   upstream. Copy this spec in as `docs/SPEC.md`. Add a remote `upstream`.
+2. **Host checks on M2.** Record each in `docs/HOST-M2.md`:
+   - OS and kernel;
+   - unprivileged user namespaces for bwrap (`bwrap --unshare-all true`);
+   - EGL rendering on the GPU (`MUJOCO_GL=egl`);
+   - CPU count, RAM, GPU model and memory;
+   - disk space for runs;
+   - outbound HTTPS to the model endpoint.
+3. **Install and test.** `scripts/install.sh`, then `pytest`.
+4. **Sim smoke.** `python scripts/agent_run_real.py --sim pick_cube --agent standin --lockstep` and the same
+   without `--lockstep` (realtime). Measure the realtime run's late ticks and resyncs while all cameras render
+   (three upstream; four once track C adds `front`, measured again then), and peak RSS.
+5. **Exit criteria:**
+   - tests pass;
+   - both standin episodes complete;
+   - the realtime run holds real time (late ticks < 1%, no resyncs);
+   - the number of parallel lanes M2 can hold is written down (one lane = one robotd + kernel + Pi).
+
+### Tracks A, C, D (in parallel after Phase 0, ~1–2 days each)
+
+| Track | Builds | Done when | Depends on |
+|---|---|---|---|
+| A. Pi driver | 3.1: upstream's Pi helper files (obtained or rewritten), `pi_driver.py` with the driver contract, the `context` extension (pending events, image retention), `run_log.py` on the Pi session, `meta.json` hashes and dev flag | `pick_cube` in realtime sim with the model completes. A scripted test of the driver delivers events while running, while idle and at `agent_end`, and none is lost or delivered twice. Action reports reach the model with `delivered − written` < 0.5 s median while running | Phase 0 |
+| C. `stack_bowls` | 3.4: ORA's vessel builder ported (mesh and collision-bit fields), the `front` camera, seeded starts, ORA scoring adapter, ORA pinned in the environment | a scripted stack scores 6/6 parts and rubric 1.0; untouched bowls score the empty result; a dropped bowl settles at the nesting step within 2 mm; three seeds load; realtime still holds with four cameras | Phase 0 |
+| D. Model and profile | 3.3 provider config and 3.5 profile | the profile reproduces hand-counted values (queued ahead, gaps, model latency) on one A run | A's first run |
+
+Track B (charged clock) is not on the path to the first comparison; it is Phase 2b.
+
+Each track is a branch in `ora-async-pi`, merged to `main` by pull request with its tests. Upstream code is changed
+only where the track needs it, so upstream merges stay easy.
+
+### Phase 1: integration (~0.5 day)
+
+`two_cubes` in realtime sim, one run each with `--pipelined` on and off.
+
+**Exit:**
+- both complete;
+- no event is lost or delivered twice (the driver log);
+- the profile fills every field.
+
+### Phase 2: the first comparison (~0.5–1 day)
+
+Section 2, as specified: `stack_bowls`, ≥ 5 per arm, interleaved, on the wall clock, one provider. Results go to
+`docs/RESULTS.md` in `ora-async-pi`, with a dated entry in ORA's `internal/yam-station/latency-log.md` pointing at
+it.
+
+### Phase 2b: charged clock (~3–4 days, after Phase 2)
+
+Steps:
+1. Pi out of the sandbox (3.1).
+2. Robot time in the kernel and the profile (3.2).
+3. The clock gate and its tests (3.2).
+4. Rerun the Phase 2 comparison charged, at 1500 tok/s and TTFT 0.4 s (the values of ORA's 1500-series runs).
+
+Later comparisons may then use either clock, and say which.
+
+### Phase 3: the agent side, one arm at a time (section 6 gives each part's content)
+
+Each step is an arm against the Phase 2 baseline: same task, seeds, clock, TPS and provider, ≥ 5 runs per arm,
+interleaved. A step that does not improve success or wall time is not kept as the default, but its branch stays.
+
+| Step | Arm | ~Effort | Main measure |
+|---|---|---|---|
+| 3a | Tool library: ORA perception behind `vision` (6.3) | 2 days | success, steps to the first grasp |
+| 3b | Tutorial layer: planner, timing and examples in the kernel (6.4) | 2–3 days | success, failed or refused moves, wall time |
+| 3c | System prompt: ORA's YAM manual content (6.2) | 1 day | success, refused moves |
+| 3d | Context: ORA's Context vNext in place of the baseline retention (6.1) | 1–2 days | request bytes, cache hit rate, model time; success unchanged |
+
+Order: 3a first, because without perception the agent finds the bowls by colour masks, and everything after it is
+measured with perception on. Steps 3b–3d are independent of each other once 3a is in, and can be built in parallel.
+
+**ORA evidence readers** go in alongside Phase 3. They are needed before any result is shown in ORA's tools:
+
+- `manifest.sha256` at episode end;
+- a reader so ORA's `ora profile` / `ora web --runs` open these runs.
+
+### Phase 4: physics and the real cell
+
+1. **ORA's calibrated physics:** a backend behind `robotd/backends/base.py` that wraps ORA's `PhysicsWorld`. It
+   carries the measured model error (link mass scale 1.21, joint friction), the arm landing short, and ORA's settle
+   compensation (`77955b2de`). The Phase 2 comparison is rerun on it, to see if the result holds on the cell model
+   ORA was tuned on.
+2. **Operator socket:** a separate operator socket, not bound into any sandbox, on which an operator stop latches
+   against the agent. Required before any real-cell episode.
+3. **Real cell:**
+   - bring-up of `backends/yam_i2rt.py` on our YAM with the owner present: guards, operator stop, park on SIGINT,
+     camerad and control-tick jitter;
+   - upstream runs 250 Hz MIT mode, while ORA's `RealRig` runs 50 Hz position control. Which one is decided at
+     that bench test, from measured CAN load and tick timing;
+   - then the Phase 3 default configuration on real tasks, attended.
+
+## 6. The agent side: context, system prompt, tools, tutorial layer
+
+The baseline takes upstream's agent side as it is. ORA's agent-side work comes in only in Phase 3, one part per
+arm. Nothing from ORA's typed code mode (`ora/agent/code_mode/typed/`, the `steps.*` queue, the `wait` tool,
+ToolSurface JSON schemas) is ported. Upstream's `robot` client is the Pythonic interface, and it replaces the
+typed-interface rework.
+
+### 6.1 Context
+
+- **Baseline (track A):**
+  - Pi's own session with auto-compaction off. The context window is 1M tokens, and an unplanned rewrite in the
+    middle of a comparison is worse than a long request.
+  - Image retention as upstream's Codex path: the newest 4 images plus the newest `monitor*` image are kept, across
+    tool results and pushed action reports; older ones become `[image removed from the history: <path>]`.
+  - Implemented as a Pi `context` extension, recorded per request (images kept, images dropped, request bytes).
+- **Phase 3d:** ORA's Context vNext retention (`ora-pi/src/context/vnext/`: aging by byte and token hysteresis,
+  `age.min_saving_ratio` 0.1, so a cached prefix is rewritten rarely), ported as a second `context` extension and
+  selected by flag. Measured by request bytes, prefix-cache hit rate as the endpoint reports it, and model time.
+
+### 6.2 System prompt
+
+- **Baseline (track A):**
+  - Pi's built-in system prompt, plus `AGENTS.md` as its context file, as upstream's own `--agent pi` path did.
+  - `AGENTS.md` comes from upstream's `AGENTS.md.template`: task, environment, Pi's bash time-limit line, and
+    `docs/MANUAL.md` verbatim (410 lines).
+  - The sim world paragraph replaces the cell description.
+  - Both texts are saved per run, and their SHA-256 recorded in `meta.json`.
+- **Phase 3c:** ORA's YAM content, compared section by section against upstream `MANUAL.md` and added only where it
+  says something the manual does not. The candidates are:
+  - `ora/policy/embodiments/yam-station/manual-public-geometry-v1.md`: pads, opening, TCP, camera set, the arm
+    landing short;
+  - `ora/policy/environments/yam/boundary-v1.md`: real depth noise, acceptance vs arrival vs grasp.
+
+  One arm with the additions vs the baseline.
+- **Rule:** prompt changes are made for task competence, never to fix latency or queueing behaviour, which are
+  solved in the system.
+
+### 6.3 Tool library
+
+- **Baseline:**
+  - Pi's `bash`, `read`, `write`, `edit`;
+  - the upstream client library: `robot` (moves with `free=`, paths, `r.ik`, `r.reachable`, `dry_run`, guarded moves
+    with `until`/`then`/`on`, compliance), `when`, `watch`, `viz` (ghost overlays, 3D views, marks) and `kernel`.
+  - No perception models: the agent segments by colour and depth in its own code.
+- **Phase 3a:** `vision`. Upstream's template already has slots for a `vision` client (`import vision`,
+  `$VISION_ADDR`, `docs/VISION.md`). Its service is not in the public release.
+  1. First ask the upstream authors (same organisation, `fast-rua`) for that client and service, or find it on
+     fs-mbz.
+  2. If it cannot be had, write `vision/` as a thin client to ORA's resident services through a socket bound into
+     the sandbox: SAM3 (`vision_ground`, `vision_segment`), Contact-GraspNet (`grasp_plan`), PromptDA.
+     `ora/agent/model_services/clients.py` is used from the host-side proxy, not inside the sandbox.
+  3. Functions take an in-memory frame (`r.cameras()` output) and return masks, points and grasp poses as numpy,
+     usable inside `kernel.queue(fn)`.
+  4. Its manual goes into `docs/VISION.md` and the template's vision slot.
+- **ORA tools not ported:** the rest of ORA's toolkit (`ora/agent/toolkit/tools/`: `move_pose`, `grasp_execute`,
+  `preview_move`, `check_task` and the others) are motion and inspection wrappers that upstream's `robot` and
+  `viz` already cover, or that would need privileged data.
+
+### 6.4 Tutorial layer
+
+- **Baseline:**
+  - upstream's "Using libraries": the URDF and MJCF from `r.description`, cuRobo and PyRoKi in the libs Python, and
+    `r.move(qs, joints=names, times=...)` to run a planner's path;
+  - no ORA tutorial content.
+- **Phase 3b:** ORA's tutorial mode as importable modules and runnable examples, not as a mode with its own
+  ceremony:
+  - `planner.py`: a cuRobo client kept alive in the kernel namespace, with the world built once from depth and
+    updated incrementally. From `ora/agent/code_mode/curobo_client.py`.
+  - `timing.py`: pure-NumPy retiming into `r.move(qs, times=t, joints=names)`. From
+    `ora/agent/code_mode/typed/open_timing.py`.
+  - `examples/`: the tutorial steps rewritten on upstream's API. From `ora/policy/tutorials/primitives-v1-background/`.
+  - These paths are on ORA branch `yuanbo/end-correction-D-keep`. Phase 0 checks that cuRobo runs in the libs
+    Python on M2's GPU (upstream `scripts/agent/gpu_bwrap.sh`); without it 3b is skipped on M2.
+
+## 7. Merges
+
+| What | Into | When | How |
+|---|---|---|---|
+| a track or Phase 3 step branch | `ora-async-pi` `main` | when its done criteria pass | pull request with its tests; one comparison result per Phase 3 step in `docs/RESULTS.md` |
+| upstream `fast-rua/making-rua-fast` | `ora-async-pi` `main` | at phase boundaries only, never during a comparison | one merge commit, then Phase 0's smoke and Phase 1's `two_cubes` again |
+| `ora-async-pi` runs | ORA's readers | Phase 3 | the evidence readers of Phase 3; ORA reads, never imports the runtime |
+| a decision on ORA's synchronous YAM code mode | ORA `main` | after Phase 2, and only if pipelined beats unpipelined there with queued-ahead > 0 | ORA's H9–H11C YAM code-mode work stops; `main` is tagged `archive/yam-sync-codemode-<yyyymmdd>` before any of it is removed, as ORA's rules require |
+| the runtime itself into ORA | ORA | after Phase 4 on the real cell, if at all | decided then. Either ORA launches the fork as an external runtime (an `ora` subcommand that starts it, with readers), or the runtime moves into ORA under ORA's rules (layers, prompt pinned by `policy.lock`, model-visible checks). The first is the default, because it keeps upstream merges possible |
+
+## 8. Repository and dependency on ORA
+
+- **Repository:** `ora-async-pi`, private, with upstream history kept and an `upstream` remote. Registered in ORA's
+  `internal/INDEX.md` and `internal/catalog.yaml` when created.
+- **ORA as a library:** a pinned ORA commit installed in the fork's environment. Allowed imports are the YAM scene
+  checks and rubrics with their `controllers/yam_station` constants, and later the model-service clients and
+  `PhysicsWorld`. ORA never imports the fork. Moving the pin is a commit of its own, with the reason.
+- **ORA itself does not change** for Phase 0–2.
+
+## 9. Handoff to M2
+
+The session on M2 starts with:
+
+```bash
+git -C <ora-dev checkout> fetch origin yuanbo/ora-async-pi-spec yuanbo/end-correction-D-keep
+git -C <ora-dev checkout> show origin/yuanbo/ora-async-pi-spec:internal/yam-station/pico-spec.md   # this file
+```
+
+Then Phase 0, step 1. The upstream clone is `https://github.com/fast-rua/making-rua-fast` (pin `1162e7d`).
+Read in this order:
+
+1. upstream `README.md`, `docs/ARCHITECTURE.md`, `docs/MANUAL.md`;
+2. `robot/kernel.py`'s docstring;
+3. `scripts/agent_run_real.py`'s docstring and `ActionEvents`;
+4. `scripts/agent/codex_driver.py`.
+
+House rules carried over from ORA:
+
+- commit as `freemty <46865688+freemty@users.noreply.github.com>`;
+- push only when the owner asks;
+- no fixes for model slips in the harness;
+- comparisons are interleaved arms on one provider, never single runs.
+
+## 10. Open decisions
+
+1. Whether upstream's Codex path is kept working after track A. Proposed: kept, untouched, for the one GPT
+   reference run.
+2. Bowl build (parts vs mesh), settled in track C by the nesting-step criterion.
+3. The second TPS level for Phase 2 (800 tok/s, as ORA's 800-series), if the first comparison shows an effect.

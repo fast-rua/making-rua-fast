@@ -1,0 +1,6 @@
+ora-async-pi
+Copyright 2026 The ORA authors.
+
+This repository is a fork of making-rua-fast (https://github.com/fast-rua/making-rua-fast),
+Copyright the making-rua-fast authors, licensed under the Apache License, Version 2.0 (LICENSE).
+It starts from upstream commit 1162e7d. Changes since then are in this repository's history.
