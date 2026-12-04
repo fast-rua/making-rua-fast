@@ -1,0 +1,46 @@
+{
+ "schema": "robotapi.agent-run.v1",
+ "tag": "a-pi-pick-04",
+ "task": "pick_cube",
+ "real": false,
+ "staggered": true,
+ "playbook": false,
+ "look_every_s": 0.0,
+ "sim": {
+  "scene": "pick_cube",
+  "seed": null,
+  "clock": "realtime",
+  "scene_args": [],
+  "gpu": 0
+ },
+ "instruction": "Pick up the red cube on the table and lift it so that its bottom is at least 6 cm above the table. Keep holding it, then call r.finish() with a short summary. Make every motion a kernel action (kernel.queue), split into several actions (approach, grasp, lift), and keep working while they run.",
+ "agent": "pi",
+ "clock": "realtime",
+ "repo": {
+  "commit": "b782aa175b8a404471e6e9f1d55b1aca92a21f01",
+  "branch": "track-a-pi-driver",
+  "dirty": []
+ },
+ "limits": {
+  "wall_s": 1188.0,
+  "memory_gb": 4,
+  "process_memory_gb": 3
+ },
+ "agents_md": {
+  "sha256": "7432239f8fa0e40a962750dbc61c4199c806339f8c24770fcdbe305de41662c8",
+  "bytes": 53205
+ },
+ "agent_started_utc": "2026-12-04T05:47:40Z",
+ "pi": {
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+  "endpoint": "http://127.0.0.1:8100/v1",
+  "images": {
+   "prune_after": 20,
+   "keep": 4,
+   "keep_monitor": 1,
+   "how": "pi_context.js: batches, as Codex's"
+  },
+  "prompt": "Do the task described in AGENTS.md."
+ },
+ "note": "tests/test_decision_replay.py: the first 5 requests of agent-runs/a-pi-pick-04 (meta.json cut to what the decision replay reads; session, proxy log and robotd's launcher hello as recorded)"
+}

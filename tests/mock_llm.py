@@ -6,7 +6,7 @@ names the model.
     srv.url          # http://127.0.0.1:PORT/v1
     srv.requests     # the request bodies, in order (parsed JSON)
 
-A reply is {"text": str} (with "finish": "length" for a reply cut off at max_tokens) or {"tool": name, "args": dict} (one tool call), with optional "delay" (seconds before the
+A reply is {"text": str} (with "finish": "length" for a reply cut off at max_tokens), {"tool": name, "args": dict} (one tool call) or {"status": code} (an HTTP error), with optional "delay" (seconds before the
 stream starts: the model's time) and "gate" (a threading.Event the reply waits for). A callable reply gets the
 request body and returns one. When the script runs out, the reply is {"text": "done"}. Standard library only.
 """
@@ -53,6 +53,16 @@ class MockLLM:
                 if reply.get("gate") is not None:
                     reply["gate"].wait(30)
                 time.sleep(float(reply.get("delay") or 0))
+                if reply.get("status"):                 # an error reply: that HTTP status, a JSON error body
+                    body = json.dumps({"error": {"message": f"mock error {reply['status']}"}}).encode()
+                    self.send_response(int(reply["status"]))
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    self.close_connection = True
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Cache-Control", "no-cache")

@@ -185,7 +185,7 @@ robotd/     driver: server.py, camerad.py (the cameras, in their own process), c
 tasks/      yam_station.py (simulated scenes with hidden success checks), real_yam.py (the real cell's tasks)
 scripts/    agent_run_real.py (an agent episode), agent_monitor.py, agent_debrief.py, agent/ (the sandbox's
             pieces and AGENTS.md template), run_sim.py, run_log.py, profile_run.py, export_run.py, render_run.py, replay_requests.py,
-            install.sh
+            decision_replay.py and decision/ (a Pi run's requests rebuilt and replayed at its decision points), install.sh
 examples/   scripted policies (pick_cube, basic_motions, gentle_close, gripper_yield, towel/)
 configs/    real_yam/: the environment template and the workspace fences
 demos/      the towel demos' instructions, word for word
