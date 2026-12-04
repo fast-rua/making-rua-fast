@@ -78,6 +78,9 @@ def _flags(argv: list) -> argparse.Namespace:
     for flag in ("--advice", "--exec", "--no-guidance", "--no-time-facts", "--no-events", "--no-push", "--playbook"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--staggered", "--pipelined", action="store_true")
+    for flag in ("--attach-views", "--planner", "--vision"):          # model-visible since 3a, 3b, 3e
+        ap.add_argument(flag, action="store_true")
+    ap.add_argument("--attach-views-max", type=int, default=4)
     return ap.parse_known_args(argv[1:])[0]
 
 
@@ -97,7 +100,11 @@ def agents_md_params(run: str) -> dict:
             "streams_fps": a.streams_fps, "advice": a.advice, "program_messages": not a.exec,
             "guidance": not a.no_guidance, "time_facts": not a.no_time_facts,
             "sim": ((meta.get("sim") or {}).get("clock") or ("lockstep" if a.lockstep else "realtime")) if a.sim else None,
-            "push": push, "staggered": a.staggered, "playbook": a.playbook, "pi": a.agent in ("pi", "pi-standin")}
+            "push": push, "staggered": a.staggered, "playbook": a.playbook, "pi": a.agent in ("pi", "pi-standin"),
+            # agents_md's later parameters, passed only when the run used them, so runs made before they existed
+            # render at their own commit as they did
+            **({"attach_views": a.attach_views_max} if a.attach_views else {}),
+            **({"planner": True} if a.planner else {}), **({"vision": True} if a.vision else {})}
 
 
 def tree(commit: str) -> str:
