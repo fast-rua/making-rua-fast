@@ -110,12 +110,13 @@
       <span><b>PARK</b><small>click twice</small></span></button>
     <button id="btn-release" class="mid release" title="Clear the stop: the arms hold stiff, programs may command them again (click twice)">
       <span><b>RELEASE</b><small>click twice</small></span></button>
-    <button id="btn-off" class="mid off" title="Park the arms slowly, then switch every motor off: robotd exits (click twice). Restart it from its terminal.">
-      <span><b>OFF</b><small>park, motors off</small></span></button>
+    <button id="btn-off" class="mid off" title="Stops the driver: parks the arms slowly, switches every motor off, and robotd exits (press and hold 2 s). Restart it from its terminal.">
+      <span><b>OFF · stop driver</b><small>hold 2 s · park, motors off</small></span></button>
     <div id="state-badge" class="badge">—</div>
     <div id="estop-msg" class="estop-msg">Power switch is the last resort: the arms drop when it is off.</div>
   </footer>
 </div>
+<script src="static/hold.js"></script>
 <script src="static/app.js"></script>
 <script src="static/joints.js"></script>
 <script src="static/programs.js"></script>

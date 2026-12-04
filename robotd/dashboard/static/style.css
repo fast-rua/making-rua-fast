@@ -169,7 +169,9 @@ input[type=checkbox] { accent-color: var(--accent); }
 #estop .soft { background: var(--soft); border-color: #ffd28a; color: #1a1205; }
 #estop .park { background: #23415a; border-color: #3f6f96; }
 #estop .release { background: #1e4a33; border-color: #2f7a52; }
-#estop .off { background: #3a3f47; border-color: #6c7a89; }
+#estop .off { margin-left: 28px; position: relative; overflow: hidden; touch-action: none;   /* apart from PARK */
+  background: linear-gradient(90deg, #8a2b1f calc(var(--hold, 0) * 100%), #3a3f47 0); border-color: #6c7a89; }
+#estop .off.holding { outline: 3px solid white; }
 #estop button.armed { outline: 3px solid white; animation: pulse .6s infinite alternate; }
 @keyframes pulse { from { filter: brightness(1); } to { filter: brightness(1.45); } }
 .badge { display: flex; align-items: center; justify-content: center; min-width: 190px; padding: 0 14px;
