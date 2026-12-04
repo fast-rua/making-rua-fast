@@ -1260,9 +1260,9 @@ class Kernel:
                 if new and os.environ.get("ROBOT_EXIT_VIEWS", "1") != "0":
                     print("[views] " + json.dumps(new))
             finally:
-                for r in opened:                  # its motions stop, as when a program exits
+                for r in opened:                  # its motions stop, as when a program exits; reopened on use
                     try:
-                        r.close()
+                        r._kernel_close() if hasattr(r, "_kernel_close") else r.close()
                     except Exception:             # noqa: BLE001
                         pass
                 if robot._latest() in opened:     # a closed connection is no one's default any more
