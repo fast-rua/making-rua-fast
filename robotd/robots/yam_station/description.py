@@ -35,7 +35,8 @@ def description(speed_scale: float = 1.0) -> dict:
         "finger_joint": finger,
         "gripper_width_range_m": [0.0, 2 * S.FINGER_OPEN_M],
         "cameras": {"left_wrist": "on the left wrist (D405)", "right_wrist": "on the right wrist (D405)",
-                    "top": "overhead (D405), looking down at the table"},
+                    "top": "overhead (D405), looking down at the table",
+                    "front": "high over the arms' bases, looking forward and down at the table (an oblique view)"},
         "default_kp": kp, "default_kd": kd, "soft_kd": soft_kd, "effort_limit": lim, "max_velocity": vmax,
         "velocity_limit": vcap,
         "gripper_speed": 0.08,          # m/s of the opening
