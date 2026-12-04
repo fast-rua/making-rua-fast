@@ -19,13 +19,13 @@ import {
   CombinedAutocompleteProvider, ProcessTerminal, TuiMainScreen, matchesKey, setCapabilities,
 } from "./deps.mjs";
 import {
-  Box, Container, Footer, PromptEditor, Reasoning, Report, Spacer, SPINNER, StatusLine, TerminalFill, Text,
+  ActionBlock, Box, Container, Footer, PromptEditor, Reasoning, Report, Spacer, SPINNER, StatusLine, TerminalFill, Text,
   ToolTranscript, TranscriptMarkdown, bg, editorTheme, fg, headerText, imageComponents, spinnerFrame, truncate,
 } from "./presentation.mjs";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const TRANSCRIPT = new Set(["user", "reasoning", "assistant", "tool_call", "tool_result", "tool_images", "report",
-  "notice", "finish", "verdict", "image", "rule", "panel"]);
+  "notice", "finish", "verdict", "image", "rule", "panel", "tool_event", "action", "action_event", "event"]);
 
 export function parseArgs(argv) {
   const args = { python: process.env.TUI_PYTHON || "python3", snapshot: null, backend: [] };
@@ -85,6 +85,7 @@ export function main(argv = process.argv.slice(2), dependencies = {}) {
     : "Enter: message to the agent · /stop · /view CAMERA · /help · Ctrl+O expand · Ctrl+C leave (the episode goes on)"));
 
   const tools = new Map();
+  const actions = new Map();
   let root = null;
   let shown = 0;
   let screens = 0;
@@ -175,6 +176,7 @@ export function main(argv = process.argv.slice(2), dependencies = {}) {
     clear() {
       chat.clear();
       tools.clear();
+      actions.clear();
       ui.requestRender(true);
     },
     user(op) {
@@ -205,6 +207,38 @@ export function main(argv = process.argv.slice(2), dependencies = {}) {
     },
     report(op) {
       add(new Report(op, view, root));
+    },
+    // the agent's tools (tui/tools.py): inside the bash call or kernel action they happened in, else a line of their own
+    tool_event(op) {
+      const box = tools.get(op.id);
+      if (!box) return handlers.event(op);
+      box.addEvent(op);
+      ui.requestRender();
+    },
+    action(op) {
+      const block = actions.get(op.action);
+      if (op.event === "started") {
+        if (!block) {
+          const created = new ActionBlock(op, view);
+          actions.set(op.action, created);
+          add(created);
+        }
+        return;
+      }
+      if (!block) return handlers.event(op);
+      if (op.event === "ended") block.setEnd(op);
+      else block.addEvent(op);
+      ui.requestRender();
+    },
+    action_event(op) {
+      const block = actions.get(op.action);
+      if (!block) return handlers.event(op);
+      block.addEvent(op);
+      ui.requestRender();
+    },
+    event(op) {
+      const colour = op.level === "error" ? "error" : op.level === "warning" ? "warning" : "muted";
+      add(new Text(fg("dim", "◇ ") + fg(colour, op.text ?? ""), 1, 0));
     },
     image(op) {
       chat.addChild(new Spacer(1));

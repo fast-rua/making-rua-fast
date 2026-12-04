@@ -11,6 +11,8 @@ What it reads (docs/RUNS.md, scripts/agent_run_real.py):
 - pi/driver.jsonl: the images pi_views.js attached to a bash call (--attach-views), the operator's stop (abort, hold);
 - pi/events.jsonl: a stand-in's probes (--agent pi-standin and the like: no RPC);
 - robotd's request log (meta.json robotd.record, from robotd.requests_offset): r.finish() and the robot commands;
+- vision/calls.jsonl (the vision proxy's calls) and workspace/.robot/events/queue.jsonl (the kernel's queue): with the
+  robot commands, the agent's tools as typed lines inside the bash call or kernel action they happened in (tui/tools.py);
 - meta.json: the header (task, seed, agent, model, instruction) and the episode's state, end and verdict.
 
 The agent's paths are the sandbox's (/workspace/..., /tmp/...): SandboxPaths maps them to the host through the binds
@@ -22,6 +24,8 @@ import glob
 import json
 import os
 import re
+
+from tui.tools import Tools
 
 CUSTOM_TYPE = "ora-async-pi.report"                     # scripts/agent/pi_reports.js
 RESUME_TYPE = "ora-async-pi.resume"
@@ -57,8 +61,9 @@ def newest_running(runs: str = RUNS) -> str | None:
     return best[1] if best else None
 
 
-#: the robotd requests the view shows (self.robot: r.finish() and the robot commands), found before parsing
-ROBOT_KEEP = (b'"op": "command"', b'"op": "finish"')
+#: the robotd requests the view shows (self.robot: r.finish() and the robot commands; hello names a connection, wait
+#: ends a command sent with wait=False), found before parsing
+ROBOT_KEEP = (b'"op": "command"', b'"op": "finish"', b'"op": "hello"', b'"op": "wait"')
 
 
 class Tail:
@@ -160,10 +165,13 @@ class Adapter:
         self.views = Views(run, self.paths)
         rd = self.meta.get("robotd") or {}
         record = rd.get("record")
-        self.sources = [
+        self.tools = Tools()
+        self.sources = [                                     # the bash calls' and actions' times before what they hold
             (Tail(os.path.join(run, "pi", "rpc.jsonl")), self.rpc),
             (Tail(os.path.join(run, "pi", "driver.jsonl")), self.driver),
             (Tail(os.path.join(run, "pi", "events.jsonl")), self.standin),
+            (Tail(os.path.join(run, "workspace", ".robot", "events", "queue.jsonl")), self.tools.queue),
+            (Tail(os.path.join(run, "vision", "calls.jsonl")), self.tools.vision),
             *([(Tail(os.path.join(record, "requests.jsonl"), int(rd.get("requests_offset") or 0), ROBOT_KEEP), self.robot)]
               if record else []),
         ]
@@ -201,8 +209,11 @@ class Adapter:
         if t == "entry_appended" and (m.get("entry") or {}).get("type") == "custom_message":
             return self._message({**m["entry"], "role": "custom"}, wall)     # a message given in the running turn
         if t == "tool_execution_start":
+            if m.get("toolName") == "bash":
+                self.tools.places.call_started(m.get("toolCallId"), wall)
             return [{"op": "tool_start", "wall": wall, "id": m.get("toolCallId"), "name": m.get("toolName")}]
         if t == "tool_execution_end":
+            self.tools.places.call_ended(m.get("toolCallId"), wall)
             res = m.get("result") or {}
             sc = res.get("structuredContent") or {}
             path = (self.calls.get(m.get("toolCallId")) or {}).get("path")
@@ -304,9 +315,10 @@ class Adapter:
         req, wall = rec.get("req") or {}, rec.get("wall")
         if req.get("op") == "finish":
             return [{"op": "finish", "wall": wall, "summary": str(req.get("summary") or "")}]
+        typed = self.tools.robot(rec)                        # the command's line, where it happened
         if req.get("op") == "command":
-            return [{"op": "robot", "wall": wall}]
-        return []
+            return [{"op": "robot", "wall": wall}, *typed]
+        return typed
 
     # ---- meta.json
     def header(self, mode: str) -> dict:
