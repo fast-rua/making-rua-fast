@@ -63,7 +63,7 @@ are not a gate.
 
 ## 3. Changes to the fork
 
-### 3.1 Agent driver: Pi outside the sandbox, commands inside
+### 3.1 Agent driver: Pi in place of Codex
 
 Replace `scripts/agent/codex_driver.py` (921 lines; `codex app-server --stdio`) with `scripts/agent/pi_driver.py`.
 It keeps `CodexDriver`'s interface (`start`, `deliver`, `poll_inbox`, `finished`, `maybe_prune`, `close`), so
@@ -98,22 +98,27 @@ It keeps `CodexDriver`'s interface (`start`, `deliver`, `poll_inbox`, `finished`
 So `pi_driver.py` must:
 
 1. **Track the agent's state** from the RPC event stream (`agent_start` / `agent_end`), not assume it.
-2. **Deliver an event by that state:**
-   - idle → `prompt` (it starts a turn);
-   - running → hold it in the driver's own pending list.
-3. **Hand pending events over in one piece.** An extension on the `context` event adds every pending event, as one
-   user message with their images, to the next model request, and the driver marks them delivered when that
-   request is sent (ORA's `background.ts` approach). Pi's `steer` queue is not used.
-4. **Close the race:** on `agent_end`, if anything is still pending (it arrived after the last request was built),
-   send it with `prompt` at once.
+2. **Persist every event in the session; never only in a request.** A `context` handler's result changes one
+   LLM call's messages and is not written to the session. A report injected there would be gone from the next
+   request (the model forgets it, the prefix cache breaks) and missing from the session record. So, as ORA's
+   `background.ts` does (`atTurnEnd`, `whileActionsRun`), a Pi extension delivers reports in one of two ways:
+   - **running:** reports wait in a pending list. At the turn's `turn_end` the extension returns them as boundary
+     entries (`custom_message`). Pi appends them after that turn's tool results, and the next call in the same
+     run reads them. Nothing is returned after an assistant message that ended in `error` or `aborted`. A handler
+     that throws loses its whole result, so the list is kept for the next boundary;
+   - **idle:** `sendCustomMessage` for each report, the last with `triggerTurn: true`, which starts a turn.
+3. **Close the race:** a report that arrives after a run's last `turn_end` but before its `agent_end` is sent the
+   idle way right after `agent_end`.
+4. **A report counts as delivered only once it is persisted** (boundary entry or `sendCustomMessage`), not when a
+   request is built. Pi's `steer` queue is not used. The `context` extension does image retention only (6.1).
 5. **Log each event** with how it was delivered (`in_turn` or `new_turn`) and when, in the `ActionEvents` delivery
    log.
 
 | Codex app-server (today) | Pi |
 |---|---|
 | thread start + first turn | `prompt` |
-| `turn/steer` into the running turn | the driver's pending list, added to the next request by the `context` extension |
-| `turn/steer` failing at a turn's end → `turn/start` | `agent_end` with pending events → `prompt` |
+| `turn/steer` into the running turn | pending list, returned as `custom_message` entries at `turn_end` (persisted) |
+| `turn/steer` failing at a turn's end → `turn/start` | `agent_end` with pending events → `sendCustomMessage(..., triggerTurn: true)` |
 | interrupt | `abort`, then `clear_queue` |
 | `maybe_prune`: a new thread with history reloaded, all but the newest 4 images (+1 `monitor*`) replaced by a note | the same replacement in the `context` extension, in every request, with no restart (logic from `codex_driver.prune_images`) |
 | Codex rollout as the agent record | Pi's session JSONL, read by `run_log.py` |
