@@ -33,6 +33,8 @@ The contract (docs/SPEC.md 3.1, as corrected for Pi 1.3.0):
   starts a turn with a one-line harness note.
 - Each request's record (pi_context.js) names the messages it is the first to carry (carries_new), and a move of the
   images' cutoff if it made one (a prune: stats["prunes"]).
+- With --attach-views, each bash call whose output named images (pi_views.js) has a record: the images attached to its
+  result, their file bytes, and the paths not attached (stats["views"] sums them).
 - finished() (the episode may end): idle for linger_s, with nothing pending, handed over, in the session but carried
   by no request yet, or expected to start a turn (a command's hand-over whose turn has not started; after
   IDLE_PULL_STALE_S without one, messages in the session and unread make the next command "resume").
@@ -48,8 +50,9 @@ commands, or the kernel's report files in the workspace). A forged pull only del
 next pull); there is no file or socket in the workspace or /tmp that a command could clobber by accident.
 
 Logs: raw_path, every RPC line both ways with its wall time (message_update deltas left out, image data replaced by
-its size); events_path (DRIVER_LOG), one line per message state change and per model request (pi_context.js's
-record: images kept and removed, bytes). Standard library only.
+its size); events_path (DRIVER_LOG), one line per message state change, per model request (pi_context.js's
+record: images kept and removed, bytes) and per bash call with images attached (pi_views.js's record, "views").
+Standard library only.
 """
 from __future__ import annotations
 
@@ -62,6 +65,7 @@ CUSTOM_TYPE = "ora-async-pi.report"
 PULL = "ora-async-pi:pull"
 COMMAND = "/ora-async-pi-deliver"
 REQUEST_NOTE = "ora-async-pi:request"
+VIEWS_NOTE = "ora-async-pi:views"
 IDLE_PULL_STALE_S = 5.0
 HOW = {"turn_end": "in_turn", "before_settle": "in_turn", "idle": "new_turn"}
 
@@ -115,7 +119,8 @@ class PiDriver:
         self.stats = {"thread_id": None, "session_file": None, "turns": 0, "model_calls": 0, "usage": {},
                       "errors": [], "operator_messages": [], "program_events": [], "compactions": 0, "events": 0,
                       "threads": [], "prunes": [], "pulls": 0, "nudges": 0, "returned": 0, "duplicates": 0,
-                      "retries": 0, "requests": 0, "stop_reasons": {}}
+                      "retries": 0, "requests": 0, "stop_reasons": {},
+                      "views": {"calls": 0, "images": 0, "bytes": 0, "skipped": 0, "over": 0}}
         self.on_event = None
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -211,6 +216,18 @@ class PiDriver:
                     self.stats["prunes"].append({"wall": round(wall, 3), "request": rec.get("seq"), **rec["prune"]})
                     self._note("prune", request=rec.get("seq"), **rec["prune"])
                 return self._note("request", **rec, seen=round(wall, 3))
+            if method == "notify" and str(msg.get("message") or "").startswith(VIEWS_NOTE):
+                try:
+                    rec = json.loads(str(msg["message"])[len(VIEWS_NOTE):].strip())
+                except ValueError:
+                    rec = {"raw": msg.get("message")}
+                v = self.stats["views"]                    # pi_views.js attached a bash call's [views] images
+                v["calls"] += 1
+                v["images"] += int(rec.get("attached") or 0)
+                v["bytes"] += int(rec.get("bytes") or 0)
+                v["skipped"] += len(rec.get("skipped") or ())
+                v["over"] += len(rec.get("over") or ())
+                return self._note("views", **rec, seen=round(wall, 3))
             if method in ("select", "confirm", "input", "editor"):         # nobody answers questions here
                 return self._send({"type": "extension_ui_response", "id": msg.get("id"), "cancelled": True})
             return
