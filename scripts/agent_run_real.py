@@ -676,7 +676,7 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
               vision: bool = False, discipline: bool = False, codex_rules: bool = False,
-              task_in_prompt: bool = False) -> str:
+              task_in_prompt: bool = False, interactive: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -692,7 +692,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
 
     vision (--vision): the template's vision spans kept, their lines fitted to this cell's (VISION_AGENTS_MD), and
     docs/VISION.md after the robot manual; without it AGENTS.md is as it was before vision existed
-    (tests/test_agents_md.py)."""
+    (tests/test_agents_md.py). interactive (--interactive, scripts/play_shell_game.py): the Ending bullet says an
+    operator answers, in place of "Nobody answers questions"."""
 
     clock = sim or "realtime"
     text = ar.render_agents_md(instruction, vision, wall_h, started, None, clock, memory, pi=pi,
@@ -750,6 +751,14 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
             assert text.count(old) == 1, old
             text = text.replace(old, new.replace("{n}", str(attach_views)))
         assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
+    if interactive:
+        old_end = "Nobody answers questions during the episode, and no success signal comes back."
+        assert old_end in text, old_end
+        text = text.replace(
+            old_end,
+            "This is an interactive session with a human operator: you may reply to the operator\n  and wait for "
+            "their next message (do NOT call `r.finish()` until the entire multi-turn interaction is complete).",
+        )
     if discipline:                                       # Pi: the general discipline, before everything else
         text = open(DISCIPLINE_MD).read() + text
     if codex_rules:                                      # Pi: Codex's general rules, before everything else
@@ -1652,6 +1661,8 @@ def main():
                     "(REAL_WORK, as on 2026-11-05) before the cell's description; by default the prompt is facts only")
     ap.add_argument("--linger-s", type=float, default=60.0,
                     help="steering: after the agent's last turn, seconds to wait for an operator message")
+    ap.add_argument("--interactive", action="store_true",
+                    help="interactive multi-turn session: tells the agent a human operator will reply")
     ap.add_argument("--release-park", action="store_true",
                     help="release an operator park before the episode (an unattended series: each episode ends parked)")
     ap.add_argument("--keep-park", action="store_true",
@@ -1777,7 +1788,7 @@ def main():
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                         playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
                               discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules,
-                              task_in_prompt=a.task_in_prompt))
+                              task_in_prompt=a.task_in_prompt, interactive=a.interactive))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1922,6 +1933,7 @@ def main():
                          "record": "camerad-sim"} if getattr(sim_proc, "camerad", None) is not None else
                         {"sim": False, "addr": cam_addr} if a.sim else {"addr": cam_addr}),
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
+                       **({"control_addr": f"unix:{sim_ctl}/ctl/control.sock"} if sim_ctl else {}),
                        "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
             "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["vision"] if a.vision else [])]),
                             "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
@@ -2008,7 +2020,7 @@ def main():
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                               playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
                               discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules,
-                              task_in_prompt=a.task_in_prompt))
+                              task_in_prompt=a.task_in_prompt, interactive=a.interactive))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md")),
                              "discipline": ({"file": os.path.relpath(DISCIPLINE_MD, ROOT), "sha256": hashlib.sha256(

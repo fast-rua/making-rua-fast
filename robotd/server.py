@@ -682,6 +682,10 @@ def _serve_control(driver: Driver, conn, done: threading.Event):
                     result = driver.desc
                 elif op in ("camera_scene", "camera_state"):     # the simulated camera process (camerad --sim)
                     result = _camera_op(driver, op)
+                elif op == "set_poses":                          # privileged sim scene animation (e.g. shell game dealer)
+                    poses = req.get("poses") or {}
+                    driver.backend.set_object_poses(poses)
+                    result = {"t": driver.c.t, "n": len(poses)}
                 elif op == "status":
                     result = {"t": driver.c.t, "finished": driver.finished, "clients": sorted(driver.clients.values())}
                 elif op == "shutdown":

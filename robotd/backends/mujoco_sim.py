@@ -719,12 +719,23 @@ class MujocoYamBackend(Backend):
                                   for n, c in S.FIXED_CAMERAS.items()}}
 
     def set_object_pose(self, name: str, pos, quat=(1, 0, 0, 0), vel=None) -> None:
+        with self.lock:
+            self._set_object_pose_unlocked(name, pos, quat, vel)
+            mujoco.mj_forward(self.model, self.data)
+
+    def _set_object_pose_unlocked(self, name: str, pos, quat=(1, 0, 0, 0), vel=None) -> None:
         j = self.model.joint(f"{name}_free")
         a = self.model.jnt_qposadr[j.id]
         self.data.qpos[a:a + 3] = pos
         self.data.qpos[a + 3:a + 7] = quat
         self.data.qvel[self.model.jnt_dofadr[j.id]:self.model.jnt_dofadr[j.id] + 6] = 0 if vel is None else vel
-        mujoco.mj_forward(self.model, self.data)
+
+    def set_object_poses(self, poses: dict) -> None:
+        """Atomically pose multiple free objects under the physics lock (realtime-safe)."""
+        with self.lock:
+            for name, p in poses.items():
+                self._set_object_pose_unlocked(name, p[:3], p[3:7] if len(p) >= 7 else (1, 0, 0, 0))
+            mujoco.mj_forward(self.model, self.data)
 
     def close(self) -> None:
         if self._render_thread is not None:
