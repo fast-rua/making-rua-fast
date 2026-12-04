@@ -287,7 +287,7 @@ read; the operator's verdict, from the frames and the video, is the one that cou
 | `--agent standin` | a scripted probe of the sandbox: reads the robot and cameras, sends no motion |
 | `--print agents-md` | print what the agent would be told, and exit |
 | `--exec` | `codex exec` instead of the app-server (no steering) |
-| `--vision` | ORA's perception for the agent (`import vision`, [VISION.md](VISION.md)): `scripts/vision_proxy.py` runs outside the sandbox under ORA's interpreter (`--vision-python`, default `$ORA_PYTHON`) with ORA's SAM3 and Contact-GraspNet clients, bound by ORA's readiness report (`--vision-report`, a report or its directory, default `$ORA_SERVICE_REPORT`; `ORA_SAM_PORT`/`ORA_GRASP_PORT` default to the report's ports) and the pinned ORA (`$ORA_PIN`). The services are ORA's, already running; nothing is started for them. AGENTS.md gains the vision lines and VISION.md; without `--vision` it is unchanged. RUN/vision/calls.jsonl logs every call |
+| `--vision` | ORA's perception for the agent (`import vision`, [VISION.md](VISION.md)): `scripts/vision_proxy.py` runs outside the sandbox under a dedicated interpreter (`--vision-python`, default `$ORA_PYTHON`, no fallback; [ORA-PIN.md](ORA-PIN.md) says how to make one) with ORA's SAM3 and Contact-GraspNet clients, bound by ORA's readiness report (`--vision-report`, a report or its directory, default `$ORA_SERVICE_REPORT`; `ORA_SAM_PORT`/`ORA_GRASP_PORT` default to the report's ports) and the pinned ORA (`$ORA_PIN`). The services are ORA's, already running; nothing is started for them. AGENTS.md gains the vision lines and VISION.md; without `--vision` it is unchanged. RUN/vision/calls.jsonl logs every call |
 
 ## 5. Reproducing the demos
 

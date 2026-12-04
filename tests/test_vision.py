@@ -276,6 +276,18 @@ def test_a_scene_count_outside_0_to_4_is_refused(served, count):
     assert "an integer in 0..4" in e.value.error["message"] and len(stand.calls) == before
 
 
+def test_the_proxys_interpreter_has_no_default(tmp_path):
+    """--vision fails closed without ORA_PYTHON (or --vision-python), and names the recipe."""
+    import agent_run_real as arr
+    with pytest.raises(SystemExit) as e:
+        arr.vision_python(None)
+    assert "ORA_PYTHON is not set" in str(e.value) and "docs/ORA-PIN.md" in str(e.value)
+    with pytest.raises(SystemExit) as e:
+        arr.vision_python(str(tmp_path / "no-python"))
+    assert "is not an executable interpreter" in str(e.value)
+    assert arr.vision_python(sys.executable) == os.path.abspath(sys.executable)
+
+
 def test_no_process_at_the_address_is_unavailable(tmp_path):
     with pytest.raises(vision.VisionError) as e:
         vision.connect(f"unix:{tmp_path}/none.sock")

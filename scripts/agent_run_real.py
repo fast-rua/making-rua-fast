@@ -1087,6 +1087,21 @@ def stop_sim_robotd(proc, ctl: str, notes: list | None):
     shutil.rmtree(ctl, ignore_errors=True)
 
 
+def vision_python(path: str | None) -> str:
+    """--vision-python (default $ORA_PYTHON): the dedicated interpreter the vision proxy runs under (docs/ORA-PIN.md,
+    "An interpreter for the vision proxy"). There is no default: without one, --vision refuses to start, rather than
+    borrow an interpreter that belongs to another checkout."""
+    if not path:
+        raise SystemExit("--vision: ORA_PYTHON is not set. The vision proxy runs under a dedicated interpreter for the "
+                         "pinned ORA (httpx, numpy, pillow, scipy, opencv-python-headless at ORA's locked versions); "
+                         "make one as docs/ORA-PIN.md says (\"An interpreter for the vision proxy\") and set "
+                         "ORA_PYTHON to it, or pass --vision-python")
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path) or not os.access(path, os.X_OK):
+        raise SystemExit(f"--vision: {path} (ORA_PYTHON or --vision-python) is not an executable interpreter")
+    return path
+
+
 def vision_report(path: str | None) -> str:
     """--vision-report: ORA's readiness report (`ora services qualify`), or a directory of them (the newest)."""
     if not path:
@@ -1554,7 +1569,8 @@ def main():
                          "vision.segment and vision.grasps, run by scripts/vision_proxy.py outside the sandbox with "
                          "ORA's SAM3 and Contact-GraspNet clients and ORA's own mask and grasp code")
     ap.add_argument("--vision-python", default=os.environ.get("ORA_PYTHON"),
-                    help="--vision: ORA's interpreter, for the proxy (default $ORA_PYTHON)")
+                    help="--vision: the vision proxy's interpreter (default $ORA_PYTHON; none: --vision refuses to "
+                         "start); docs/ORA-PIN.md says how to make one")
     ap.add_argument("--vision-report", default=os.environ.get("ORA_SERVICE_REPORT"),
                     help="--vision: ORA's perception readiness report, or a directory of them, the newest used "
                          "(default $ORA_SERVICE_REPORT)")
@@ -1634,9 +1650,7 @@ def main():
         ap.error(f"{BWRAP} is missing")
     report = None
     if a.vision:
-        if not a.vision_python or not os.access(os.path.expanduser(a.vision_python), os.X_OK):
-            ap.error("--vision needs ORA's interpreter: --vision-python or $ORA_PYTHON")
-        a.vision_python = os.path.expanduser(a.vision_python)
+        a.vision_python = vision_python(a.vision_python)
         report = vision_report(a.vision_report)
     key = models_reported = None
     if pi:
