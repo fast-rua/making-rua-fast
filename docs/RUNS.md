@@ -25,7 +25,9 @@ The agent never sees a run directory, apart from its `workspace/`.
                     egress.jsonl (one line per connection through the egress proxy: host, port, allowed, bytes),
                     stderr.log, home/ (the episode's CODEX_HOME: config.toml, and sessions/**/rollout-*.jsonl,
                     Codex's own complete record of the session with every image the model saw)
-  steer/inbox.jsonl the operator's messages from the agent monitor
+  steer/            inbox.jsonl: the operator's messages (the agent monitor's box, the terminal UI's prompt);
+                    control.jsonl: the operator's stop and end from the terminal UI (docs/TUI.md), applied as
+                    meta.json's operator_controls says
   robotd/           README: where robotd's recording is and the byte offset of this episode's first request; after
                     the episode, run_log.py copies the episode's slice of it here (next section)
   cameras/          all four cameras at --streams-fps (and depth at --streams-depth-fps)

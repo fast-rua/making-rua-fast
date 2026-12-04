@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# The terminal UI for an episode (docs/TUI.md): watch the agent live, talk to it, replay a finished run.
+#
+#   scripts/tui live [RUN]                                  # follow a running episode (default: the newest running)
+#   scripts/tui replay RUN [--speed 8] [--max-gap 5]        # a finished run, paced by its recorded times
+#   scripts/tui play --sim stack_bowls --seed 0 [launcher flags...]   # start episodes and watch them; /reset: next seed
+#
+# RUN is a run directory or a tag under $ROBOT_HOME/agent-runs. The UI is node (pi-tui, from Pi's install:
+# $PI_MODULES, else $ROBOT_HOME/pi/node_modules) drawing what its backend (python -m tui.backend, this repository on
+# PYTHONPATH) reads from the run's files. Closing it leaves the episode running.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+node="${NODE:-$(command -v node || echo /usr/bin/node)}"
+python="${TUI_PYTHON:-$(command -v python || command -v python3)}"
+if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" ]]; then
+  sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+  exit 0
+fi
+exec "$node" "$here/tui/app.mjs" --python "$python" -- "$@"

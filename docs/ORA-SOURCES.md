@@ -32,6 +32,23 @@ Copied into this repository, each compared with ORA's output at that commit by a
 - **ORA's table top**, `tasks/stack_bowls.ORA_TABLE_TOP_Z_M` = -0.093, and **the instruction**, ORA's preset's
   sentence followed by this repository's "Then call r.finish() with a short summary."
 
+## The terminal UI's look
+
+The terminal UI (`tui/presentation.mjs`, `tui/app.mjs`; docs/TUI.md) copies ORA's presentation code at the same
+commit, each block naming its source; it draws and decides nothing, so no fixture compares it with ORA's:
+
+- `ora-pi/src/watch/presentation.mjs`: the palette, the Markdown and editor themes, the pixel-arm mark, token counts,
+  the dot and hanging indent of the transcript, `TranscriptMarkdown`, `PromptEditor`, `TerminalFill`, and `Footer`
+  (reshaped for this harness's numbers);
+- `ora-pi/src/watch/index.mjs`: the layout, the backend child's JSON-lines protocol and its handlers, leaving with
+  Ctrl+C or Ctrl+D;
+- `ora-pi/src/tui/render.ts`: `callValue`, `callText` (without ORA's tools), `commandLines`, `COMMAND_MAX`;
+- `ora-pi/src/tui/theme.ts`: the spinner; `ora-pi/src/tui/chrome.ts`: `addImages` (an image under its caption,
+  pi-tui's `Image`, a file line where the terminal shows none).
+
+ORA's evidence model (agent-events.jsonl, plan.json, receipts, the Supervisor's protocol) is not used:
+`tui/adapter.py` reads this harness's own files. pi-tui comes from Pi's install, not from ORA.
+
 ## Frames
 
 ORA's `yam_station_world` and this station's world share the origin midway between the arm bases, +x forward, +z up.

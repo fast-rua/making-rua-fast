@@ -157,6 +157,8 @@ scripts/    agent_run_real.py (an episode), agent_monitor.py, agent_debrief.py, 
             the AGENTS.md template), install.sh, run_sim.py, and tools for runs: run_log, profile_run, export_run,
             render_run, replay_requests, decision_replay (with decision/: a Pi run's model requests rebuilt, and
             replayed at its decision points to other models or prompts)
+tui/        the terminal UI (scripts/tui, docs/TUI.md): a pi-tui front end in ORA's look and its backend, which reads
+            a run's files and sends the operator's messages and controls
 examples/   scripted policies: pick_cube, basic_motions, gentle_close, gripper_yield, towel/
 configs/    real_yam/: the environment template and the workspace fences
 demos/      the towel demos' instructions
@@ -175,6 +177,7 @@ tests/      the driver, the API, the operator's requests, the dashboard and the 
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The processes, the control core, the control law, the guards |
 | [docs/DASHBOARD.md](docs/DASHBOARD.md) | The operator's dashboard |
 | [docs/RUNS.md](docs/RUNS.md) | What an episode and a robotd recording leave on disk |
+| [docs/TUI.md](docs/TUI.md) | The terminal UI (`scripts/tui`): watch an episode live, talk to it, `/stop`, `/view`, `/reset`; replay a finished run |
 | [docs/ORA-SOURCES.md](docs/ORA-SOURCES.md) | What was taken from ORA (no run-time dependency): `stack_bowls`' bowls, seeds and scoring, the vessel port and its collision bits, the front camera |
 
 The agent-facing files (`docs/MANUAL.md`, `docs/REAL_CELL.md`, `docs/AGENT_PLAYBOOK.md`,

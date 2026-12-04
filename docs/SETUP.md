@@ -114,6 +114,7 @@ the model that probes the sandbox and sends no motion: both are good first check
 | `camerad` (`python -m robotd.camerad`) | 7412 | The four cameras, in their own process so camera traffic never stalls the control loop |
 | Dashboard (`python -m robotd.dashboard`) | 8780 | The operator's page: FREEZE, SOFT, PARK, RELEASE, the cameras, a 3D view, the driver's log |
 | Agent monitor (`scripts/agent_monitor.py`) | 8790 | An episode, live: the agent's messages, its files and diffs, its programs, the witness frames, a box to steer it |
+| Terminal UI (`scripts/tui`) | — | An episode in the terminal, live or replayed: the agent's reasoning, code, outputs, reports and images, a prompt to steer it, `/stop`, `/view`, `/park` (docs/TUI.md) |
 | Episode launcher (`scripts/agent_run_real.py`) | — | One Codex episode in a sandbox against robotd and camerad; then it parks, checks and logs |
 
 ### Configure `env.sh`
