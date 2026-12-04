@@ -79,6 +79,7 @@ class MujocoYamBackend(Backend):
                 q0.setdefault(S.FINGER_JOINTS[arm][1], q0[S.FINGER_JOINTS[arm][0]])
         for n, v in q0.items():
             self.data.qpos[m.jnt_qposadr[m.joint(n).id]] = v
+        self.initial_q = {n: float(v) for n, v in q0.items()}   # joint -> where it starts (a task's check: arms back)
         # objects held where they start until let go (Obj.release_t / handover); the others start with Obj.vel
         self.holds = {}
         for o in self.cfg.objects:
