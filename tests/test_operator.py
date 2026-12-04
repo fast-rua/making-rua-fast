@@ -234,3 +234,74 @@ def test_dashboard_end_to_end(tmp_path):
     finally:
         hub.stop_event.set()
         httpd.shutdown()
+
+
+HOLD_HARNESS = r"""
+const { holdToConfirm, HOLD_MS } = require(process.argv[2]);
+let now = 0, nextId = 0;
+const timers = new Map();
+const clock = { now: () => now, setTimeout: (f, ms) => { timers.set(++nextId, [now + ms, f]); return nextId; },
+                clearTimeout: (i) => timers.delete(i) };
+function advance(ms) {                       // run the timers due within ms, in time order
+  const end = now + ms;
+  for (;;) {
+    let due = null;
+    for (const [i, [t, f]] of timers) if (t <= end && (due === null || t < due[1])) due = [i, t, f];
+    if (due === null) break;
+    timers.delete(due[0]); now = due[1]; due[2]();
+  }
+  now = end;
+}
+function button() {
+  const b = new EventTarget(), cls = new Set();
+  b.classList = { add: (c) => cls.add(c), remove: (c) => cls.delete(c), has: (c) => cls.has(c) };
+  b.style = { setProperty: (k, v) => { b.fill = Number(v); } };
+  return b;
+}
+const fire = (b, type) => b.dispatchEvent(Object.assign(new Event(type), { button: 0 }));
+const out = {};
+function run(name, steps) {
+  const b = button(); let sent = 0; const hints = [];
+  holdToConfirm(b, () => { sent += 1; }, { clock, onHint: (t) => hints.push(t) });
+  for (const s of steps) { if (typeof s === "number") advance(s); else fire(b, s); }
+  advance(5000);
+  out[name] = { sent, hints: hints.length, fill: b.fill, holding: b.classList.has("holding") };
+}
+run("click", ["pointerdown", 120, "pointerup", "click"]);
+run("double_click", ["pointerdown", 80, "pointerup", "click", 120, "pointerdown", 80, "pointerup", "click"]);
+run("released_early", ["pointerdown", HOLD_MS - 300, "pointerup", "click"]);
+run("left_early", ["pointerdown", HOLD_MS - 300, "pointerleave"]);
+run("held", ["pointerdown", HOLD_MS + 100, "pointerup", "click"]);
+run("held_long", ["pointerdown", 3 * HOLD_MS, "pointerup"]);
+console.log(JSON.stringify({ hold_ms: HOLD_MS, ...out }));
+"""
+
+
+def test_off_needs_a_two_second_hold(tmp_path):
+    """OFF stops the driver: a click or PARK's double click sends nothing, letting go or leaving the button before 2 s
+    cancels (and says why), holding it 2 s sends OFF once (robotd/dashboard/static/hold.js, in Node with a stand-in
+    button and clock). The page wires OFF through it and says on the button that it stops the driver."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    static = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "robotd", "dashboard", "static")
+    harness = tmp_path / "hold_harness.js"
+    harness.write_text(HOLD_HARNESS)
+    res = json.loads(subprocess.run([node, str(harness), os.path.join(static, "hold.js")], capture_output=True,
+                                    text=True, check=True, timeout=30).stdout)
+    assert res["hold_ms"] == 2000
+    for case in ("click", "double_click", "released_early", "left_early"):
+        assert res[case]["sent"] == 0, (case, res[case])
+        assert res[case]["fill"] == 0 and not res[case]["holding"], (case, res[case])
+    assert res["released_early"]["hints"] == 1 and res["left_early"]["hints"] == 1
+    assert res["held"]["sent"] == 1 and res["held"]["hints"] == 0
+    assert res["held_long"]["sent"] == 1
+    page = open(os.path.join(static, "index.html")).read()
+    off = page[page.index('id="btn-off"'):]
+    off = off[:off.index("</button>")]
+    assert "stop driver" in off and "hold 2 s" in off
+    assert page.index("static/hold.js") < page.index("static/app.js")
+    app = open(os.path.join(static, "app.js")).read()
+    assert 'holdToConfirm($("btn-off")' in app and 'arm($("btn-off")' not in app

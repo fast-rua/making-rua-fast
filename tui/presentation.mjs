@@ -217,6 +217,70 @@ export function imageComponents(images, root, maxWidthCells = 40) {
   return out;
 }
 
+// ---- this repository: the agent's tools (tui/tools.py's typed lines: vision calls, robot commands, kernel actions)
+// inside the bash call or kernel action they happened in, condensed as ORA condenses a long output.
+export const EVENTS_HEAD = 2;
+export const EVENTS_TAIL = 3;
+const LEVEL_COLOUR = { error: "error", warning: "warning", more: "borderMuted" };
+
+/** Equal lines in a row as one (×N); collapsed, the first and the last few and every highlighted one (Ctrl+O: all). */
+export function eventLines(events, expanded = false) {
+  const rows = [];
+  for (const e of events ?? []) {
+    const last = rows[rows.length - 1];
+    if (last && last.base === e.text && last.level === (e.level ?? null)) {
+      last.n += 1;
+      last.text = `${last.base} ×${last.n}`;
+    } else rows.push({ base: e.text, text: e.text, level: e.level ?? null, n: 1 });
+  }
+  if (expanded || rows.length <= EVENTS_HEAD + EVENTS_TAIL + 1) return rows;
+  const out = [];
+  let skipped = 0;
+  rows.forEach((row, i) => {
+    if (i < EVENTS_HEAD || i >= rows.length - EVENTS_TAIL || row.level) {
+      if (skipped) out.push({ text: `… +${skipped} line${skipped === 1 ? "" : "s"} (ctrl+o)`, level: "more" });
+      skipped = 0;
+      out.push(row);
+    } else skipped += 1;
+  });
+  return out;
+}
+
+export function eventRows(events, expanded, width, prefix = "  ┊ ") {
+  return eventLines(events, expanded).map(({ text, level }) => truncateToWidth(
+    fg("borderMuted", prefix) + fg(LEVEL_COLOUR[level] ?? "muted", text), width));
+}
+
+/** Insert a typed line in time order (its start: a long motion is placed where it began). */
+function insertByTime(list, op) {
+  const t = op.t ?? op.wall ?? 0;
+  let i = list.length;
+  while (i > 0 && (list[i - 1].t ?? list[i - 1].wall ?? 0) > t) i -= 1;
+  list.splice(i, 0, op);
+}
+
+/** A kernel action: its start, the robot commands its connection sent, its pushes and stops, how it ended. */
+export class ActionBlock {
+  constructor(op, view) {
+    this.op = op;
+    this.view = view;
+    this.events = [];
+    this.end = null;
+  }
+  invalidate() {}
+  addEvent(op) { insertByTime(this.events, op); }
+  setEnd(op) { this.end = op; }
+  render(width) {
+    const end = this.end;
+    const mark = !end ? fg("ora", "▶ ") : end.level === "error" ? fg("error", "✗ ") : fg("success", "■ ");
+    const [name, ...rest] = String(this.op.text ?? "").split(" · ");
+    const rows = ["", truncateToWidth(mark + chalk.bold(fg("text", name)) + (rest.length ? fg("muted", ` · ${rest.join(" · ")}`) : ""), width)];
+    rows.push(...eventRows(this.events, this.view.expanded, width));
+    if (end) rows.push(truncateToWidth(fg("dim", "  └ ") + fg(end.level === "error" ? "error" : "success", end.text ?? "ended"), width));
+    return rows;
+  }
+}
+
 /** A bash call or another tool call, its result under it and the images it brought (ORA's ToolTranscript, reshaped). */
 export class ToolTranscript {
   constructor(op, view) {
@@ -224,10 +288,12 @@ export class ToolTranscript {
     this.view = view;
     this.result = null;
     this.images = [];
+    this.events = [];
   }
   invalidate() { for (const image of this.images) image.invalidate?.(); }
   setResult(op) { this.result = op; }
   addImages(components) { this.images.push(...components); }
+  addEvent(op) { insertByTime(this.events, op); }
   render(width) {
     const { op, result } = this;
     const expanded = this.view.expanded;
@@ -238,6 +304,7 @@ export class ToolTranscript {
     for (const line of command ?? []) {
       rows.push(truncateToWidth(`  ${fg("borderMuted", "│ ")}${fg("muted", line)}`, width));
     }
+    rows.push(...eventRows(this.events, expanded, width));
     if (result) {
       const head = [result.exit_code !== null && result.exit_code !== undefined ? `exit ${result.exit_code}`
         : result.error ? "failed" : "done",

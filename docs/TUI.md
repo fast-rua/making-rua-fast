@@ -50,13 +50,44 @@ finds the terminal from its environment, which ssh does not pass on: over ssh se
 file (relative to the run). An image the agent showed again under the same name is drawn as it was when the call
 showed it (`workspace/.robot/views/history/`).
 
+## The agent's tools
+
+The agent works through bash, so each call would show only its command and output. Inside a bash call, by the time
+each began, the UI adds one typed line per tool use it made, from records that exist anyway (nothing the model sees
+changes; `tui/tools.py`):
+
+```
+● bash
+  │ cd /workspace && python -m robot.kernel <<'PY'
+  ┊ 👁 vision.ground "blue bowl" → 2 regions · 116 ms
+  ┊ 🦾 left move_to · 12.6 cm line · 4.0 s · reached
+  ┊ ✋ left gripper → 40 mm · stalled · 0.9 s
+  ┊ 🦾 left move_to ✗ InvalidCommand: fence: left TCP z 0.010 m is below the fence (0.030 m)
+  └  exit 0 · 6.2 s
+```
+
+- **vision** (`RUN/vision/calls.jsonl`, the vision proxy's log): the call, what it asked, how many candidates came
+  back, how long it took; a failed call in red.
+- **robot commands** (robotd's request log): the arm, the command, how far the TCP ended from where it started
+  (`at.travel`), line or joints, its duration and how it ended (`reached`, `stalled`, `until NAME` when its own condition fired); refusals
+  (the fence, IK, a guard) in yellow, faults and aborts in red. A command sent with `wait=False` shows when its
+  `wait` returns.
+- **kernel actions** (`RUN/workspace/.robot/events/queue.jsonl`, the kernel's queue journal): `kernel.queue` inside
+  the call that queued it (its place in line), then a block of its own when it starts (`▶ action #N NAME`) holding
+  the commands its connection (`kernel-actions`) sent and its pushes, closed by how it ended (`■ done in 11.6 s · 5
+  robot commands`, `✗ error ...`); a drop or a stop in yellow.
+
+Equal lines in a row become one (`×N`); a long run shows its first two and last three lines and every highlighted
+one (Ctrl+O: all). Live and replay read the same records.
+
 ## How it works
 
 The UI is two processes of its own: `tui/app.mjs` (Node, pi-tui) draws, and `python -m tui.backend` reads the run's
 files and runs the commands; the episode does not depend on either. They read `pi/rpc.jsonl` (Pi's RPC stream: the
 prompt, replies, reasoning, tool calls and results, the messages delivered into the session), `pi/driver.jsonl` (the
-images attached to a bash call), robotd's request log (`r.finish()`, the robot commands) and `meta.json` (the task,
-the state, the verdict); `tui/adapter.py` turns them into what is drawn. They write only:
+images attached to a bash call), robotd's request log (`r.finish()`, the robot commands), `vision/calls.jsonl` and
+the kernel's `queue.jsonl` (the typed lines above) and `meta.json` (the task, the state, the verdict);
+`tui/adapter.py` turns them into what is drawn. They write only:
 
 - `RUN/steer/inbox.jsonl`, the operator's messages, which `scripts/agent/pi_driver.py` delivers;
 - `RUN/steer/control.jsonl`, `{"op": "stop"}` and `{"op": "end"}`, which the launcher reads every tick
@@ -70,7 +101,8 @@ appends `end` to its control file, waits until the launcher has exited and start
 
 `node tui/app.mjs --snapshot COLSxROWS[:EVERY] -- replay RUN --speed 0` prints the screens without a terminal
 (colours stripped, images as their file lines): tests/test_tui.py checks the first screens of a small run against
-`tests/data/tui/replay-screens.txt`.
+`tests/data/tui/replay-screens.txt`, and, where the recorded run is on the host, `vxt-stack_bowls-s0-01`'s against
+`tests/data/tui/vxt-stack_bowls-s0-01-screens.txt`.
 
 ## Not yet
 

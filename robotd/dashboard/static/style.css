@@ -75,6 +75,22 @@ input[type=checkbox] { accent-color: var(--accent); }
 #app.noside .side-toggle { color: var(--dim); }
 .views-list { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 12px; }
 .views-empty { padding: 8px; font-size: 12px; }
+.obs-item { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.obs-item .vh { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--dim); }
+.obs-item .vh b { color: var(--text); font-family: var(--mono); font-weight: 600; }
+.obs-item .vh .note { color: #9fb3c6; }
+.obs-call { font-family: var(--mono); font-size: 11px; color: var(--dim); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; margin: 2px 0 6px; }
+.obs-imgs { display: flex; flex-wrap: wrap; gap: 6px; }
+.obs-imgs figure { margin: 0; width: calc(50% - 3px); }
+.obs-imgs img { width: 100%; display: block; border-radius: 6px; border: 1px solid var(--line); background: #0b0e12;
+  cursor: zoom-in; }
+.obs-imgs figcaption { font-size: 11px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-box { position: fixed; inset: 0; z-index: 50; background: rgba(5, 7, 10, .88); display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 8px; padding: 16px; cursor: zoom-out; }
+.obs-box img { max-width: 100%; max-height: calc(100% - 40px); object-fit: contain; border-radius: 6px; }
+.obs-box div { color: var(--text); font-size: 13px; font-family: var(--mono); max-width: 100%; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; }
 .view-item .vh { display: flex; gap: 8px; align-items: baseline; font-size: 12px; color: var(--dim); margin-bottom: 4px; }
 .view-item .vh b { color: var(--text); font-family: var(--mono); font-weight: 600; }
 .view-item .vh .note { color: #9fb3c6; }
@@ -169,7 +185,9 @@ input[type=checkbox] { accent-color: var(--accent); }
 #estop .soft { background: var(--soft); border-color: #ffd28a; color: #1a1205; }
 #estop .park { background: #23415a; border-color: #3f6f96; }
 #estop .release { background: #1e4a33; border-color: #2f7a52; }
-#estop .off { background: #3a3f47; border-color: #6c7a89; }
+#estop .off { margin-left: 28px; position: relative; overflow: hidden; touch-action: none;   /* apart from PARK */
+  background: linear-gradient(90deg, #8a2b1f calc(var(--hold, 0) * 100%), #3a3f47 0); border-color: #6c7a89; }
+#estop .off.holding { outline: 3px solid white; }
 #estop button.armed { outline: 3px solid white; animation: pulse .6s infinite alternate; }
 @keyframes pulse { from { filter: brightness(1); } to { filter: brightness(1.45); } }
 .badge { display: flex; align-items: center; justify-content: center; min-width: 190px; padding: 0 14px;

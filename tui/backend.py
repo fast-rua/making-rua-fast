@@ -30,7 +30,7 @@ from tui.state import RunState, duration
 
 DRAWN = {"header", "user", "reasoning", "assistant", "tool_call", "tool_result", "tool_images", "report", "notice",
          "finish", "verdict", "image", "rule", "clear", "footer", "status", "messages", "panel", "commands", "end",
-         "quit"}
+         "quit", "tool_event", "action", "action_event", "event"}
 
 
 class Backend:

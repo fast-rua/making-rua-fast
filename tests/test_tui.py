@@ -131,10 +131,34 @@ def make_run(tmp_path, state="done"):
     with open(run / "pi" / "driver.jsonl", "w") as f:
         f.write(json.dumps({"wall": T0 + 2.81, "type": "views", "tool_call": "c1", "attached": 1,
                             "images": [{"path": "/workspace/.robot/views/look.png", "bytes": 100}]}) + "\n")
+    # the agent's tools (tui/tools.py): a vision call in c1, the kernel action grasp_blue's robot commands (its
+    # connection, kernel-actions), a fence's refusal in c3
+    (run / "vision").mkdir()
+    with open(run / "vision" / "calls.jsonl", "w") as f:
+        f.write(json.dumps({"t": T0 + 2.3, "op": "hello", "ok": True, "dur_ms": 0.1, "returned": 0}) + "\n")
+        f.write(json.dumps({"t": T0 + 2.31, "op": "ground", "params": {"text": "blue bowl", "k": 2}, "ok": True,
+                            "dur_ms": 116.2, "returned": 2}) + "\n")
+    with open(ws / ".robot" / "events" / "queue.jsonl", "w") as f:
+        f.write(json.dumps({"wall": T0 + 5.2, "event": "started", "id": 1, "name": "grasp_blue", "running": 1,
+                            "waiting": []}) + "\n")
+        f.write(json.dumps({"wall": T0 + 14.9, "event": "ended", "id": 1, "name": "grasp_blue", "status": "done in 9.7 s",
+                            "ok": True, "t0": T0 + 5.2, "t1": T0 + 14.9, "commands": 2, "running": None,
+                            "waiting": []}) + "\n")
+    move = {"op": "move_to", "ee": "left", "line": True, "target": np.eye(4).tolist()}
+    moved = {"status": "done", "reason": "reached", "duration": 4.0, "at": {"travel": {"left": 0.126}}}
+    grip = {"op": "gripper", "name": "left", "width": 0.04, "force": 15}
     with open(run / "robotd-sim" / "requests.jsonl", "w") as f:
-        for t, req in ((6.0, {"op": "command"}), (7.0, {"op": "state"}), (8.0, {"op": "command"}),
-                       (19.9, {"op": "finish", "summary": "Stacked the three bowls."})):
-            f.write(json.dumps({"wall": T0 + t, "req": req}) + "\n")
+        for t, dur, client, req, rep in (
+                (5.3, 0.0, 7, {"op": "hello", "client": "kernel-actions"}, {"ok": True}),
+                (10.0, 4.0, 7, {"op": "command", "spec": move}, {"ok": True, "result": moved}),
+                (7.0, 0.0, 2, {"op": "state"}, {"ok": True}),
+                (11.0, 0.9, 7, {"op": "command", "spec": grip},
+                 {"ok": True, "result": {"status": "done", "reason": "stalled", "duration": 0.9}}),
+                (18.2, 0.0, 9, {"op": "command", "spec": {**move, "line": False}},
+                 {"ok": False, "error": {"type": "InvalidCommand", "message": "fence: left TCP z 0.010 m is below the "
+                                                                              "fence (0.030 m)"}}),
+                (19.9, 0.0, 9, {"op": "finish", "summary": "Stacked the three bowls."}, {"ok": True})):
+            f.write(json.dumps({"wall": T0 + t, "dur_s": dur, "client": client, "req": req, "rep": rep}) + "\n")
     return str(run)
 
 
@@ -160,7 +184,17 @@ def test_adapter_turns_a_runs_files_into_the_transcript(tmp_path):
     assert report["source"] == "action" and report["text"].startswith("[action grasp_blue] done")
     assert report["images"][0]["path"].endswith("events/sent/1-0001-action-grasp_blue-0.png")
     assert [o["summary"] for o in ops if o["op"] == "finish"] == ["Stacked the three bowls."]
-    assert kinds.count("robot") == 2 and kinds.count("reply") == 4
+    assert kinds.count("robot") == 3 and kinds.count("reply") == 4
+    typed = [(o["op"], o.get("id") or o.get("action"), o.get("level"), o["text"]) for o in ops
+             if o["op"] in ("tool_event", "action", "action_event", "event")]
+    assert typed == [
+        ("tool_event", "c1", None, '👁 vision.ground "blue bowl" → 2 regions · 116 ms'),
+        ("action", 1, None, "action #1 grasp_blue"),
+        ("action_event", 1, None, "🦾 left move_to · 12.6 cm line · 4.0 s · reached"),
+        ("action_event", 1, None, "✋ left gripper → 40 mm · stalled · 0.9 s"),
+        ("action", 1, None, "done in 9.7 s · 2 robot commands"),
+        ("tool_event", "c3", "warning",
+         "🦾 left move_to ✗ InvalidCommand: fence: left TCP z 0.010 m is below the fence (0.030 m)")]
     assert [o["wall"] for o in ops] == sorted(o["wall"] for o in ops)
     assert a.ops() == []                                          # nothing new
     ep = a.episode()
@@ -213,6 +247,72 @@ def test_a_replay_draws_the_screens_it_drew_before(tmp_path):
     assert p.stdout == want
     assert "● episode ended (agent_done) · task check: success (6/6)" in p.stdout
     assert "[Image: workspace/.robot/views/look.png [image/png] 64x48]" in p.stdout
+
+
+RECORDED = os.path.join(os.path.expanduser(os.environ.get("ROBOT_HOME", "~/robot-cell")), "agent-runs",
+                        "vxt-stack_bowls-s0-01")
+RECORDED_SNAPSHOT = os.path.join(ROOT, "tests", "data", "tui", "vxt-stack_bowls-s0-01-screens.txt")
+
+
+@pytest.mark.skipif(not os.path.isfile(os.path.join(RECORDED, "meta.json")),
+                    reason="the recorded run vxt-stack_bowls-s0-01 is not on this host")
+def test_a_recorded_run_puts_each_vision_call_and_robot_command_in_its_bash_call():
+    """A recorded simulated episode (read only): every vision call and every robot command becomes one typed line in
+    the bash call that was running when it started."""
+    a = Adapter(RECORDED)
+    ops = a.ops()
+    calls = a.tools.places.calls
+    typed = [o for o in ops if o["op"] == "tool_event"]
+    assert sum(o["kind"] == "vision" for o in typed) == 12
+    assert sum(o["kind"] in ("robot", "grip") for o in typed) == sum(o["op"] == "robot" for o in ops) == 27
+    for o in typed:
+        t0, t1 = calls[o["id"]]
+        assert t0 - 0.05 <= o["t"] <= t1 + 0.05, o
+    texts = [o["text"] for o in typed]
+    assert '👁 vision.ground "blue bowl" → 1 region · 107 ms' in texts
+    assert "🦾 left move_to · 8.0 cm line · 3.0 s · reached" in texts
+    assert "✋ left gripper → 50 mm · stalled · 2.7 s" in texts
+
+
+@pytest.mark.skipif(not HAVE_TUI or not os.path.isfile(os.path.join(RECORDED, "meta.json")),
+                    reason="node or pi-tui, or the recorded run vxt-stack_bowls-s0-01, is not on this host")
+def test_a_recorded_run_draws_the_agents_tools_inside_its_bash_calls():
+    """The recorded episode's replay at 110 x 40, a screen every 20 operations, against
+    tests/data/tui/vxt-stack_bowls-s0-01-screens.txt (TUI_SNAPSHOT_UPDATE=1 rewrites it)."""
+    env = {**os.environ, "PYTHONPATH": ROOT, "PI_MODULES": PI_MODULES, "TZ": "UTC"}
+    p = subprocess.run([NODE, os.path.join(ROOT, "tui", "app.mjs"), "--python", sys.executable,
+                        "--snapshot", "110x40:20", "--", "replay", RECORDED, "--speed", "0"],
+                       capture_output=True, text=True, env=env, timeout=120, cwd=ROOT)
+    assert p.returncode == 0, p.stderr
+    if os.environ.get("TUI_SNAPSHOT_UPDATE"):
+        open(RECORDED_SNAPSHOT, "w").write(p.stdout)
+    assert p.stdout == open(RECORDED_SNAPSHOT).read()
+    assert '  ┊ 👁 vision.ground "blue bowl" → 1 region · 107 ms' in p.stdout
+    assert "  ┊ 🦾 left move_to · 35.0 cm joints · 3.0 s · reached" in p.stdout
+
+
+@pytest.mark.skipif(not HAVE_TUI, reason="node or pi-tui (Pi's node_modules) is not installed")
+def test_long_runs_of_tool_lines_are_condensed_and_highlights_kept(tmp_path):
+    """Equal lines in a row become one (×N); collapsed, a long run keeps its first two and last three lines and
+    every highlighted one (a refusal, a fault); Ctrl+O shows them all."""
+    script = tmp_path / "condense.mjs"
+    script.write_text(
+        f'import {{ eventLines }} from {json.dumps(os.path.join(ROOT, "tui", "presentation.mjs"))};\n'
+        'const ev = (text, level = null) => ({ text, level });\n'
+        'const servo = Array.from({ length: 12 }, () => ev("🦾 left move_at · 4 mm · 0.1 s · replaced"));\n'
+        'const moves = Array.from({ length: 8 }, (_, i) => ev(`🦾 left move_to · ${i + 1}.0 cm · 1.0 s · reached`));\n'
+        'const all = [...servo, ...moves.slice(0, 4), ev("🦾 left move_to ✗ Fault: fence", "error"), ...moves.slice(4)];\n'
+        'console.log(JSON.stringify({ collapsed: eventLines(all).map((r) => r.text),\n'
+        '  expanded: eventLines(all, true).length }));\n')
+    env = {**os.environ, "PI_MODULES": PI_MODULES, "NODE_PATH": PI_MODULES}
+    p = subprocess.run([NODE, str(script)], capture_output=True, text=True, env=env, timeout=60, cwd=ROOT)
+    assert p.returncode == 0, p.stderr
+    out = json.loads(p.stdout)
+    assert out["expanded"] == 10                              # 12 equal lines as one, 8 moves, the fault
+    assert out["collapsed"] == ["🦾 left move_at · 4 mm · 0.1 s · replaced ×12", "🦾 left move_to · 1.0 cm · 1.0 s · reached",
+                                "… +3 lines (ctrl+o)", "🦾 left move_to ✗ Fault: fence", "… +1 line (ctrl+o)",
+                                "🦾 left move_to · 6.0 cm · 1.0 s · reached", "🦾 left move_to · 7.0 cm · 1.0 s · reached",
+                                "🦾 left move_to · 8.0 cm · 1.0 s · reached"]
 
 
 # ---- what the UI sends
@@ -371,7 +471,7 @@ def test_a_replay_in_the_backend_ends_with_the_verdict(tmp_path):
     kinds = [o["op"] for o in out.ops if o["op"] not in ("status", "footer")]
     assert kinds[:3] == ["commands", "header", "user"] and kinds[-2:] == ["verdict", "end"]
     assert out.of("verdict")[0]["success"] is True
-    assert out.of("footer")[-1]["calls"] == 4 and out.of("footer")[-1]["robot"] == 2
+    assert out.of("footer")[-1]["calls"] == 4 and out.of("footer")[-1]["robot"] == 3
     b.request({"type": "input", "text": "/seek 3"})
     assert out.ops.index(out.of("clear")[0]) > out.ops.index(out.of("end")[0])
     b.request({"type": "input", "text": "a message"})

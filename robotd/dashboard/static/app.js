@@ -54,7 +54,8 @@ $("btn-soft").addEventListener("pointerdown", (e) => { e.preventDefault(); act("
 arm($("btn-park"), "park");
 $("btn-zero").addEventListener("click", () => act("zero"));
 arm($("btn-release"), "release");
-arm($("btn-off"), "off");
+holdToConfirm($("btn-off"), () => act("off"),        // press and hold (hold.js): not a click, not a double click
+  { onHint: (t) => setMsg(`OFF: ${t}. OFF parks the arms, switches the motors off and stops the driver.`, "err") });
 document.addEventListener("keydown", (e) => {
   const t = e.target;                                   // typing in the editor or a text box is not a shortcut
   if (t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && !["checkbox", "range", "button"].includes(t.type)))) return;

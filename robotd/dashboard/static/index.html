@@ -56,7 +56,7 @@
   </section>
 
   <aside id="side">
-    <div id="tabbar"><button class="tab active" data-tab="log">Log</button><button class="tab" data-tab="programs">Programs<span id="prog-dot" class="dot"></span></button><button class="tab" data-tab="views" title="images programs showed with robot.viz (newest first)">Views<span id="views-dot" class="dot"></span></button><span class="spacer"></span><button id="side-wide" class="tab" title="widen this panel (for editing)">⇔</button></div>
+    <div id="tabbar"><button class="tab active" data-tab="log">Log</button><button class="tab" data-tab="programs">Programs<span id="prog-dot" class="dot"></span></button><button class="tab" data-tab="views" title="images programs showed with robot.viz (newest first)">Views<span id="views-dot" class="dot"></span></button><button class="tab" data-tab="obs" title="the images the model received in this driver's episode (newest first)">Model saw<span id="obs-dot" class="dot"></span></button><span class="spacer"></span><button id="side-wide" class="tab" title="widen this panel (for editing)">⇔</button></div>
     <div class="pane active" id="pane-log">
     <div class="log-head">
       <span>Log</span>
@@ -71,6 +71,10 @@
     <div class="pane" id="pane-views" data-tab="views">
       <div class="log-head"><span>Views</span><span class="spacer"></span><span id="views-count" class="dim"></span></div>
       <div id="views-list" class="views-list"><div class="dim views-empty">No program has shown an image yet (robot.viz.show).</div></div>
+    </div>
+    <div class="pane" id="pane-obs" data-tab="obs">
+      <div class="log-head"><span>Model saw</span><span class="spacer"></span><span id="obs-count" class="dim"></span></div>
+      <div id="obs-list" class="views-list"><div class="dim views-empty">loading…</div></div>
     </div>
     <div class="pane" id="pane-programs" data-tab="programs">
       <div class="prog-head">
@@ -100,6 +104,7 @@
     </div>
   </aside>
   <div id="jtip" class="jtip hidden"></div>
+  <div id="obs-box" class="obs-box hidden" title="click or Escape to close"><img id="obs-big" alt=""><div id="obs-cap"></div></div>
 
   <footer id="estop">
     <button id="btn-freeze" class="big freeze" title="Stop everything and hold stiff where the arms are (Space)">
@@ -110,13 +115,15 @@
       <span><b>PARK</b><small>click twice</small></span></button>
     <button id="btn-release" class="mid release" title="Clear the stop: the arms hold stiff, programs may command them again (click twice)">
       <span><b>RELEASE</b><small>click twice</small></span></button>
-    <button id="btn-off" class="mid off" title="Park the arms slowly, then switch every motor off: robotd exits (click twice). Restart it from its terminal.">
-      <span><b>OFF</b><small>park, motors off</small></span></button>
+    <button id="btn-off" class="mid off" title="Stops the driver: parks the arms slowly, switches every motor off, and robotd exits (press and hold 2 s). Restart it from its terminal.">
+      <span><b>OFF · stop driver</b><small>hold 2 s · park, motors off</small></span></button>
     <div id="state-badge" class="badge">—</div>
     <div id="estop-msg" class="estop-msg">Power switch is the last resort: the arms drop when it is off.</div>
   </footer>
 </div>
+<script src="static/hold.js"></script>
 <script src="static/app.js"></script>
+<script src="static/observations.js"></script>
 <script src="static/joints.js"></script>
 <script src="static/programs.js"></script>
 <script type="module" src="static/view3d.js"></script>

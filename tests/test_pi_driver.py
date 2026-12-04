@@ -272,3 +272,40 @@ def test_an_operator_stop_holds_the_agent_until_the_operators_message(h):
     h.wait_idle()
     assert [r["how"] for r in recs] == ["new_turn", "new_turn"]
     h.check(recs)
+
+
+def _thread_errors(monkeypatch):
+    errors = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: errors.append(repr(args.exc_value)))
+    return errors
+
+
+def test_close_logs_what_pi_says_while_it_exits(tmp_path, monkeypatch):
+    """close() closes Pi's stdin and waits for its stdout to end before it closes the logs: Pi's last lines are
+    logged, and the reader never writes to a closed log (it did at the end of every episode: ValueError, I/O
+    operation on closed file, printed by the launcher)."""
+    errors = _thread_errors(monkeypatch)
+    x = Harness(tmp_path)
+    x.pi.exit_lines, x.pi.exit_s = 20, 0.3
+    x.close()
+    x.pi.wait(5)
+    time.sleep(0.2)                                 # the reader's last lines, had close() not waited for them
+    lines = (tmp_path / "rpc.jsonl").read_text().splitlines()
+    assert sum('"exit_note"' in ln for ln in lines) == 20
+    assert errors == []
+
+
+def test_close_does_not_wait_long_for_a_pi_that_is_slow_to_exit(tmp_path, monkeypatch):
+    """A Pi still talking after close()'s wait: the logs are closed and what it says later goes unlogged, without
+    an error in the reader."""
+    errors = _thread_errors(monkeypatch)
+    x = Harness(tmp_path)
+    x.pi.exit_lines, x.pi.exit_s = 10, 1.0
+    x.stop.set()
+    x.ticker.join(2)
+    t0 = time.time()
+    x.drv.close(wait_s=0.2)
+    assert time.time() - t0 < 1.0 and x.drv.raw.closed and x.drv.events.closed
+    x.drv.reader.join(5)
+    assert not x.drv.reader.is_alive()
+    assert errors == []
