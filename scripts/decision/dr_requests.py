@@ -5,8 +5,10 @@ session (pi/session.jsonl: every message as the agent held it, images inline as 
 the model proxy's log (pi/requests.jsonl: messages, images, req_bytes; not the body). Request k is the k-th assistant
 message's request: every session message before it, as Pi turned them into a request body:
 
-  1. scripts/agent/pi_context.js's image retention (Retention, below: the same code in Python), applied on Pi's
-     `context` event to the agent's messages before every request, with its state carried from request to request;
+  1. scripts/agent/pi_context.js, on Pi's `context` event: for a run made since 2026-12-04 (meta.json
+     pi.context.setting "vnext_keep"), its context handling (our copy of ORA's Context vNext), run by Node over the
+     session request by request (scripts/decision/dr_context.js); for an earlier run ("baseline"), its image retention
+     then (Retention, below: the same code in Python), with its state carried from request to request;
   2. Pi 1.3.0's convertToLlm (pi-coding-agent core/messages.js: a custom message becomes a user message);
   3. pi-ai's transformMessages and convertMessages for openai-completions (api/transform-messages.js,
      api/openai-completions.js), with the compat this provider resolves to (models.json: no developer role, no store,
@@ -17,12 +19,12 @@ message's request: every session message before it, as Pi turned them into a req
 
 Images are taken from the session, which holds each one as it was sent; an image the retention replaced is the line
 naming its file, as in the request. A run recorded with --dump-requests has its bodies saved (pi/request-bodies/);
-those are read instead (dumped_body). A run made with --context vnext (meta.json pi.context.setting; that setting
-was removed on 2026-12-04) is rebuilt at the tag archive/pre-ora-removal-20261204, not here.
+those are read instead (dumped_body). A run made with --context vnext (ORA's own code, removed on 2026-12-04) is
+rebuilt at the tag archive/pre-ora-removal-20261204, not here.
 
 verify() compares every rebuilt request with the proxy's log: message count, image count, bytes, and the proxy's
 message-prefix count (same_messages: how many leading messages equal the previous request's, by hash). Standard
-library only.
+library only (and Node for vnext_keep).
 """
 from __future__ import annotations
 
@@ -33,6 +35,8 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
 from decimal import Decimal
 
 REPORT = "ora-async-pi.report"                    # pi_reports.js CUSTOM_TYPE
@@ -41,6 +45,7 @@ TOOL_IMAGES_NOTE = "Attached image(s) from tool result:"
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
 _SURROGATE = re.compile(r"[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]")
 _VIEWS = re.compile(r"^\s*\[views\] (\[.*\])\s*$")
+CONTEXT_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dr_context.js")
 
 
 # ------------------------------------------------------------------------------------------------ JSON as JS writes it
@@ -131,22 +136,30 @@ def first_request(run: str) -> dict:
         return json.loads(f.read())
 
 
-def retention_settings(run: str) -> tuple:
-    """(prune_after, keep, keep_monitor) the run's pi_context.js had (meta.json pi.images; else its defaults). A run
-    made with another context setting (meta.json pi.context.setting: "vnext") is refused (module docstring)."""
+def _meta_pi(run: str) -> dict:
     try:
         with open(os.path.join(run, "meta.json")) as f:
-            pi = json.load(f).get("pi") or {}
+            return json.load(f).get("pi") or {}
     except (OSError, ValueError):
-        pi = {}
-    setting = (pi.get("context") or {}).get("setting") or "baseline"
-    if setting != "baseline":
+        return {}
+
+
+def context_setting(run: str) -> str:
+    """meta.json pi.context.setting: "vnext_keep" (pi_context.js since 2026-12-04), "baseline" (its image batches
+    before; a run that records none) or "vnext" (refused: module docstring)."""
+    setting = (_meta_pi(run).get("context") or {}).get("setting") or "baseline"
+    if setting not in ("baseline", "vnext_keep"):
         raise ValueError(f"{run}: made with --context {setting}; rebuild it at archive/pre-ora-removal-20261204")
-    im = pi.get("images") or {}
+    return setting
+
+
+def retention_settings(run: str) -> tuple:
+    """(prune_after, keep, keep_monitor) a baseline run's pi_context.js had (meta.json pi.images; else its defaults)."""
+    im = _meta_pi(run).get("images") or {}
     return int(im.get("prune_after", 20)), int(im.get("keep", 4)), int(im.get("keep_monitor", 1))
 
 
-# ------------------------------------------------------------------------------------------------ pi_context.js
+# ------------------------------------------------------------------------------------------------ pi_context.js, before
 def _texts(content) -> str:
     return "\n".join(c["text"] for c in (content if isinstance(content, list) else [])
                      if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str))
@@ -203,7 +216,8 @@ def image_slots(messages: list) -> list:
 
 
 class Retention:
-    """pi_context.js's Retention: images replaced in batches, the state carried across requests."""
+    """pi_context.js's Retention until 2026-12-04 (baseline runs): images replaced in batches, the state carried
+    across requests."""
 
     def __init__(self, prune_after: int = 20, keep: int = 4, keep_monitor: int = 1):
         self.prune_after, self.keep, self.keep_monitor = prune_after, keep, keep_monitor
@@ -370,18 +384,70 @@ def message_hashes(body: dict) -> list:
     return [hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest() for m in body.get("messages") or []]
 
 
+def run_context(messages: list, requests: list, first: dict, context_window: int | None = None,
+                max_tokens: int | None = None) -> list:
+    """dr_context.js on the agent's messages without Pi's system message: one {k, n, record, out} per request (one per
+    entry of `requests`, the messages it is made from); first: the run's first request (its fixed bytes)."""
+    request = {"messages": messages, "requests": requests, "first_request": first, "context_window": context_window,
+               "max_tokens": max_tokens}
+    p = subprocess.run([shutil.which("node") or "/usr/bin/node", CONTEXT_JS], input=json.dumps(request).encode(),
+                       capture_output=True, check=False)
+    if p.returncode != 0:
+        raise RuntimeError(f"dr_context.js failed: {p.stderr.decode(errors='replace')[-2000:]}")
+    return [json.loads(line) for line in p.stdout.decode().splitlines() if line.strip()]
+
+
+def context_views(run: str, messages: list, first: dict) -> list:
+    """A vnext_keep run's requests as pi_context.js makes them (run_context). messages: agent_messages(run)."""
+    lead = 0
+    while lead < len(messages) and messages[lead].get("role") == "system":
+        lead += 1
+    if any(m.get("role") == "system" for m in messages[lead:]):
+        raise ValueError(f"{run}: a system message after the first message")
+    ctx = _meta_pi(run).get("context") or {}
+    return run_context(messages[lead:], [i - lead for i in assistant_indices(messages)], first,
+                       ctx.get("context_window"), ctx.get("max_tokens"))
+
+
+def context_messages(view: dict, messages: list) -> list:
+    """The messages a request of context_views sends, Pi's system message first, images put back from the session."""
+    lead = [m for m in messages if m.get("role") == "system"][:1]
+    rest = [m for m in messages if m.get("role") != "system"]
+    out = []
+    for entry in view["out"]:
+        if isinstance(entry, int):
+            out.append(rest[entry])
+            continue
+        m, src = entry["m"], rest[entry["o"]].get("content")
+        if isinstance(m.get("content"), list) and isinstance(src, list):
+            m = {**m, "content": [src[b["ref"]] if isinstance(b, dict) and b.get("type") == "image" and "ref" in b
+                                  else b for b in m["content"]]}
+        out.append(m)
+    return lead + out
+
+
 def rebuild(run: str, only: set | None = None, dumped: bool = True):
     """Yield (k, body or None, info) for every request k of the run, in order; body only for k in `only` (all when
-    None). The retention runs over every request, as Pi's did. info: the agent messages it was built from (n_context),
-    images kept and removed, the cutoff's move if this request made one, and (raw) the body's bytes as the model proxy
-    saved them when the run has them (--dump-requests) and `dumped`, which are then used instead of a rebuilt body."""
+    None). The context handling runs over every request, as Pi's did. info: the agent messages it was built from
+    (n_context), images kept and removed, the cutoff's move if this request made one (baseline: prune), the
+    extension's record (vnext_keep: context), and (raw) the body's bytes as the model proxy saved them when the run
+    has them (--dump-requests) and `dumped`, which are then used instead of a rebuilt body."""
     first = first_request(run)
     system = next((m.get("content") for m in first.get("messages") or [] if m.get("role") == "system"), "")
     messages = agent_messages(run)
-    retention = Retention(*retention_settings(run))
+    keep = context_setting(run) == "vnext_keep"
+    retention = None if keep else Retention(*retention_settings(run))
+    views = context_views(run, messages, first) if keep else None
     for k, i in enumerate(assistant_indices(messages)):
-        r = retention.apply(messages[:i])
-        info = {"n_context": i, "images_kept": r["kept"], "images_removed": r["removed"], "prune": r["prune"]}
+        if keep:
+            v = views[k]
+            msgs = context_messages(v, messages[:i])
+            info = {"n_context": i, "images_kept": v["record"]["images_kept"],
+                    "images_removed": v["record"]["images_removed"], "prune": None, "context": v["record"]["context"]}
+        else:
+            r = retention.apply(messages[:i])
+            msgs = r["messages"]
+            info = {"n_context": i, "images_kept": r["kept"], "images_removed": r["removed"], "prune": r["prune"]}
         body = None
         if only is None or k in only:
             raw = dumped_body(run, k) if dumped else None
@@ -389,7 +455,7 @@ def rebuild(run: str, only: set | None = None, dumped: bool = True):
                 body, info["raw"] = json.loads(raw), raw
             else:
                 body = dict(first)
-                body["messages"] = convert_messages(convert_to_llm(r["messages"]), system)
+                body["messages"] = convert_messages(convert_to_llm(msgs), system)
         yield k, body, info
 
 

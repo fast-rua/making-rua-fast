@@ -3,8 +3,9 @@ labels, AGENTS.md substitution and the replay loop. No live model: the loop runs
 
 tests/data/decision_replay/a-pi-pick-04-prefix is the first five requests of a real Pi run (its session, the model
 proxy's log, the first request's body, robotd's launcher hello); classifier_cases.json holds first tool calls of
-recorded responses from the runs. The Node checks run Pi's own conversion and pi_context.js when Node and Pi 1.3.0
-are installed (PI_MODULES, or $ROBOT_HOME/pi/node_modules), and are skipped otherwise.
+recorded responses from the runs (a baseline run: pi_context.js's image batches, as before 2026-12-04, which the
+Python Retention rebuilds). The Node checks run Pi's own conversion and pi_context.js when Node and Pi 1.3.0 are
+installed (PI_MODULES, or $ROBOT_HOME/pi/node_modules), and are skipped otherwise.
 """
 import gzip
 import json
@@ -111,9 +112,10 @@ def test_retention_moves_its_cutoff_in_batches():
 
 
 @pytest.mark.skipif(not HAVE_PI, reason="Node and Pi 1.3.0 not installed")
-def test_conversion_and_retention_match_pi_itself(tmp_path):
+def test_conversion_and_context_match_pi_itself(tmp_path):
     """Pi's convertToLlm, pi-ai's convertMessages (openai-completions, this provider's compat) and pi_context.js's
-    Retention, run by Node on the same messages: the same request messages, byte for byte."""
+    context handling, run by Node on the same messages, and the decision replay's rebuild of a vnext_keep run
+    (dr_context.js, then the Python conversion): the same request messages, byte for byte."""
     png = lambda c: {"type": "image", "data": c * 8, "mimeType": "image/png"}
     msgs = [
         {"role": "user", "content": [{"type": "text", "text": "Do the task 😀, a lone \ud83d."}]},
@@ -140,11 +142,11 @@ def test_conversion_and_retention_match_pi_itself(tmp_path):
          "provider": "ora-router", "api": "openai-completions", "model": "m", "stopReason": "toolUse"},
         {"role": "user", "content": "plain"},
     ]
-    cuts = [3, 5, 8, 10]                                  # four requests, the retention's state carried between them
+    cuts = [3, 5, 8, 10]                                  # four requests
     script = tmp_path / "conv.mjs"
     mods = os.path.expanduser(PI_MODULES)
     script.write_text(f"""
-import {{ Retention }} from {json.dumps(os.path.join(ROOT, "scripts", "agent", "pi_context.js"))};
+import {{ ContextKeep }} from {json.dumps(os.path.join(ROOT, "scripts", "agent", "pi_context.js"))};
 import {{ convertToLlm }} from {json.dumps(os.path.join(mods, "@earendil-works/pi-coding-agent/dist/core/messages.js"))};
 import {{ convertMessages }} from {json.dumps(os.path.join(mods, "@earendil-works/pi-ai/dist/api/openai-completions.js"))};
 const input = JSON.parse(await new Promise((ok) => {{ let s = ""; process.stdin.on("data", (d) => s += d);
@@ -156,10 +158,10 @@ const compat = {{ supportsStore: false, supportsDeveloperRole: false, supportsRe
   maxTokensField: "max_tokens", requiresToolResultName: false, requiresAssistantAfterToolResult: false,
   requiresThinkingAsText: false, requiresReasoningContentOnAssistantMessages: false, thinkingFormat: "openai",
   supportsMidConvoSystemMessages: false, supportsMidConvoToolAdditions: false, supportsOpenAIGrammarTools: false }};
-const ret = new Retention(2, 1, 1);
+const context = new ContextKeep();
 const out = [];
 for (const n of input.cuts) {{
-  const r = ret.apply(input.messages.slice(0, n));
+  const r = context.project(input.messages.slice(0, n));
   out.push(JSON.stringify(convertMessages(model, {{ messages: convertToLlm(r.messages) }}, compat, {{}})));
 }}
 process.stdout.write(JSON.stringify(out));
@@ -168,10 +170,10 @@ process.stdout.write(JSON.stringify(out));
                        text=True, timeout=60)
     assert p.returncode == 0, p.stderr
     pi = json.loads(p.stdout)
-    ret = R.Retention(2, 1, 1)
-    ours = [R.js_dumps(R.convert_messages(R.convert_to_llm(ret.apply(msgs[:n])["messages"]), "")) for n in cuts]
-    assert ours == pi
-    assert ret.prunes == 2 and "image removed from the history" in ours[-1]
+    views = R.run_context(msgs, cuts, {"messages": []})
+    ours = [R.js_dumps(R.convert_messages(R.convert_to_llm(R.context_messages(v, msgs[:n])), ""))
+            for v, n in zip(views, cuts)]
+    assert ours == pi and len(ours) == 4
 
 
 # ------------------------------------------------------------------------------------------------ the classifier

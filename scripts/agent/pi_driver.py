@@ -31,8 +31,10 @@ The contract (docs/SPEC.md 3.1, as corrected for Pi 1.3.0):
   messages go out by the command once Pi settles. Messages already in the session that no request carried before an
   aborted run settled (the abort cut off the request that was to read them) make the next command "resume", which
   starts a turn with a one-line harness note.
-- Each request's record (pi_context.js) names the messages it is the first to carry (carries_new), and a move of the
-  images' cutoff if it made one (a prune: stats["prunes"]).
+- Each request's record (pi_context.js) names the messages it is the first to carry (carries_new); its `context` says
+  what the context handling did (our copy of ORA's Context vNext): an aging if this request made one (the exchanges
+  aged, the estimate before and after; a "context_event" line too). stats["context"] counts the requests, the agings
+  and the extension's errors.
 - With --attach-views, each bash call whose output named images (pi_views.js) has a record: the images attached to its
   result, their file bytes, and the paths not attached (stats["views"] sums them).
 - finished() (the episode may end): idle for linger_s, with nothing pending, handed over, in the session but carried
@@ -51,7 +53,8 @@ next pull); there is no file or socket in the workspace or /tmp that a command c
 
 Logs: raw_path, every RPC line both ways with its wall time (message_update deltas left out, image data replaced by
 its size); events_path (DRIVER_LOG), one line per message state change, per model request (pi_context.js's
-record: images kept and removed, bytes) and per bash call with images attached (pi_views.js's record, "views").
+record: images kept and removed, bytes, context; an aging also as a context_event line) and per bash call with
+images attached (pi_views.js's record, "views").
 Standard library only.
 """
 from __future__ import annotations
@@ -118,9 +121,10 @@ class PiDriver:
         self.last_agent_start = 0.0
         self.stats = {"thread_id": None, "session_file": None, "turns": 0, "model_calls": 0, "usage": {},
                       "errors": [], "operator_messages": [], "program_events": [], "compactions": 0, "events": 0,
-                      "threads": [], "prunes": [], "pulls": 0, "nudges": 0, "returned": 0, "duplicates": 0,
+                      "threads": [], "pulls": 0, "nudges": 0, "returned": 0, "duplicates": 0,
                       "retries": 0, "requests": 0, "stop_reasons": {},
-                      "views": {"calls": 0, "images": 0, "bytes": 0, "skipped": 0, "over": 0}}
+                      "views": {"calls": 0, "images": 0, "bytes": 0, "skipped": 0, "over": 0},
+                      "context": {"requests": 0, "events": [], "errors": 0}}
         self.on_event = None
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -180,6 +184,20 @@ class PiDriver:
             except Exception:                                           # noqa: BLE001
                 pass
 
+    def _context(self, rec: dict, wall: float):
+        """A request record's `context` into stats["context"]; an aging also as a line of its own."""
+        ctx, c = rec["context"], self.stats["context"]
+        c["requests"] += 1
+        if ctx.get("error"):
+            c["errors"] += 1
+        ev = ctx.get("event")
+        if isinstance(ev, dict):
+            row = {"request": rec.get("seq"), "boundary": ctx.get("boundary"), "event": ev.get("kind"),
+                   "aged": ev.get("aged"), "estimated_before": ev.get("estimated_before"),
+                   "estimated_after": ev.get("estimated_after"), "provider_tokens": ctx.get("provider_tokens")}
+            c["events"].append({"wall": round(wall, 3), **row})
+            self._note("context_event", **row)
+
     # ---- what Pi says
     def _dispatch(self, msg: dict, wall: float):
         t = msg.get("type")
@@ -212,9 +230,8 @@ class PiDriver:
                     rec["carries_new"] = sorted(self.unread)
                     self.unread.clear()
                     self.resume = False
-                if isinstance(rec.get("prune"), dict):             # pi_context.js moved the images' cutoff
-                    self.stats["prunes"].append({"wall": round(wall, 3), "request": rec.get("seq"), **rec["prune"]})
-                    self._note("prune", request=rec.get("seq"), **rec["prune"])
+                if isinstance(rec.get("context"), dict):           # pi_context.js: what the context handling did
+                    self._context(rec, wall)
                 return self._note("request", **rec, seen=round(wall, 3))
             if method == "notify" and str(msg.get("message") or "").startswith(VIEWS_NOTE):
                 try:

@@ -40,9 +40,10 @@ What is taken from ORA is leaf code and facts only (6, "Rule").
 - the full manual at the top of AGENTS.md;
 - no sampling temperature in the request, so the server's default applies, as Codex's requests leave it (the B200
   profile's setting since 2026-12-04; `--temperature 0` gives the old shape);
-- the baseline context handling, `scripts/agent/pi_context.js` (older images become notes, in batches; 6.1);
+- the context handling, `scripts/agent/pi_context.js`: our copy of ORA's Context vNext (scheme `context_vnext_keep`,
+  ORA `ad39f728e`), locked byte for byte to what ORA's code sent by `tests/data/context_keep/` (6.1);
 - `--attach-views`;
-- `--vision`: ORA's SAM3 and Contact-GraspNet through their APIs;
+- `--vision`: SAM3 and Contact-GraspNet, their raw answers over the services' HTTP APIs (docs/VISION.md);
 - continuous camera video, served by camerad, which is the default in simulation;
 - `--pipelined`.
 
@@ -52,6 +53,11 @@ their recorded files.
 **Removed on 2026-12-04: Context vNext (`--context vnext`) and the planner (`--planner`).** The owner dropped the
 dependency on ORA, and what the runs do not use is deleted rather than reimplemented. No episode called the planner.
 Runs made with either replay and re-evaluate at the local tag `archive/pre-ora-removal-20261204` (main `fb69d5a`).
+Context vNext came back the same day as our own copy in `pi_context.js` (no ORA files). As ORA runs it, the
+`keep` scheme shortens only tool results over 8,192 bytes and images, from the 7th exchange back, once a request
+passes 100k tokens; reasoning and scripts stay whole, so prompts still grow by about 1.5k tokens a call (a 132-call
+run reached 214k). Its image batches are gone: every image stays until its exchange ages. Adjusting it to this
+harness's input (bash text, pushed reports) is open.
 
 **Evidence** (`stack_bowls`, realtime simulation, single runs per seed, so these are spreads rather than means):
 
@@ -493,12 +499,11 @@ typed-interface rework.
 - **Baseline (track A):**
   - Pi's own session with auto-compaction off. The context window is 1M tokens, and an unplanned rewrite in the
     middle of a comparison is worse than a long request.
-  - Image retention as upstream's Codex path: the newest 4 images plus the newest `monitor*` image are kept, across
-    tool results and pushed action reports; older ones become `[image removed from the history: <path>]`.
-  - Implemented as a Pi `context` extension, recorded per request (images kept, images dropped, request bytes).
-- **Phase 3d:** ORA's Context vNext (`ora-pi/src/context/vnext/`, imported from the pin) as a second `context`
-  extension, `--context vnext`. It did not lower the request size at these task lengths and was removed on
-  2026-12-04 (section 0); the baseline is the only context handling.
+  - Until 2026-12-04, image retention as upstream's Codex path: the newest 4 images plus the newest `monitor*` image
+    kept, older ones `[image removed from the history: <path>]`, in batches of 20.
+- **Phase 3d, the default since 2026-12-04:** `pi_context.js` is our copy of ORA's Context vNext (scheme
+  `context_vnext_keep`, ORA `ad39f728e`), locked byte for byte by `tests/data/context_keep/`
+  (`tests/test_context_keep.py`): older exchanges age once a request passes 100,000 tokens; images stay until then.
 
 ### 6.2 System prompt
 
