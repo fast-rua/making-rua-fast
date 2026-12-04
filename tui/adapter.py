@@ -229,18 +229,17 @@ class Adapter:
         if role == "user":
             return [{"op": "user", "wall": wall, "text": _texts(msg.get("content")), "operator": False}]
         if role == "assistant":
-            out = []
+            out, stop = [], msg.get("stopReason")
             for c in msg.get("content") or ():
                 kind = (c or {}).get("type")
                 if kind == "thinking" and str(c.get("thinking") or "").strip():
                     out.append({"op": "reasoning", "wall": wall, "text": c["thinking"].strip()})
                 elif kind == "text" and str(c.get("text") or "").strip():
                     out.append({"op": "assistant", "wall": wall, "text": c["text"].strip()})
-                elif kind == "toolCall":
+                elif kind == "toolCall" and stop not in ("aborted", "error"):     # cut off: it never ran
                     self.calls[c.get("id")] = c.get("arguments") if isinstance(c.get("arguments"), dict) else {}
                     out.append({"op": "tool_call", "wall": wall, "id": c.get("id"), "name": c.get("name"),
                                 "args": c.get("arguments") if isinstance(c.get("arguments"), dict) else {}})
-            stop = msg.get("stopReason")
             out.append({"op": "reply", "wall": wall, "usage": msg.get("usage") or {}, "stop": stop})
             if stop in ("error", "aborted"):
                 out.append({"op": "notice", "wall": wall, "level": "warning" if stop == "aborted" else "error",
