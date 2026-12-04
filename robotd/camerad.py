@@ -1,4 +1,4 @@
-"""camerad: the cell's RealSense cameras in a process of their own.
+"""camerad: the cell's RealSense cameras, or the simulated station's, in a process of their own.
 
 robotd's 250 Hz control loop shares a Python interpreter with everything else robotd does. Grabbing, aligning and
 sending four RGB-D frames (about 11 MB of JSON per grab) held that interpreter for 15-28 ms at a time, and the loop
@@ -11,6 +11,26 @@ are as before: rgb, depth (m), K, T (world <- optical) and t (the robot clock, r
 
 Environment: YAM_CAMERAS "name=serial,..." (required); YAM_CALIBRATION (the cell calibration: fixed cameras' poses,
 base and wrist-mount corrections); I2RT_ROOT (the arm model, for the wrist cameras' poses).
+
+    python -m robotd.camerad --sim --state unix:CTL --addr tcp:127.0.0.1:7412 [--gpu 0] [--record DIR]
+
+--sim: the simulated station's four cameras (scene.CAMERA_NAMES), for robotd --sim yam --cameras ADDR --control-addr
+CTL. The same reason holds there: rendering, encoding and writing frames inside robotd made 17-18 % of its 250 Hz
+ticks late (four cameras, the episode's recording; 0-0.04 % with camerad: docs/HOST-YAM.md, "Recording on"). camerad builds the scene robotd runs (the task, seed and scene arguments robotd's
+control socket gives, camera_scene; the build's render fingerprint must match robotd's) with a model and an EGL
+context of its own (--gpu), and at each grab gets the simulated state from robotd's control socket (camera_state: the
+robot clock and the whole configuration, the arms', every object's, cloth and rope bodies', mocap bodies'), poses
+its model from it and renders it with the backend's own code (MujocoYamBackend.render_state), so the frames are
+those robotd renders for that state: rgb, depth, K, T and t, the robot time of the state shown (depth, K, T and t
+exactly, colour within the renderer's own repeatability: a few pixels off by 1 of 255, as robotd's renderer differs
+from itself rendering one state twice; tests/test_sim_camerad.py). robotd's own render of its live state shows the
+body positions its last 2 ms physics step began with, as MuJoCo computes positions before it integrates, so there
+camerad's frame is up to one step newer for the same t. The state is
+privileged (object poses): it travels only over the control socket, which the agent cannot reach, and camerad's
+own socket answers frames, never the state. On the wall clock the state is fetched on the render thread just before
+the render (the newest); in lockstep it is fetched as the request arrives, under robotd's driver lock, so the frames
+show the world as the request found it.
+
 --record DIR: the frames programs take (not the dashboard's, nor the episode recorders', which save their own) as
 DIR/frames/<n>-<camera>.png and <n>-<camera>_depth.png (16-bit, mm), indexed in DIR/frames.jsonl (client, wall time,
 robot time, K and T per camera). At most --record-max-mb (256) wait in memory to be written; a grab past that is not
@@ -23,6 +43,7 @@ import contextlib
 import json
 import os
 import queue
+import signal
 import threading
 import time
 import traceback
@@ -98,6 +119,67 @@ class Cameras:
         if self._robot is not None:
             with contextlib.suppress(Exception):
                 self._robot.close()
+
+
+class SimCameras:
+    """The simulated station's cameras (--sim): a copy of robotd's scene, posed from robotd's state at each grab."""
+
+    def __init__(self, state_addr: str):
+        from robotd.backends.mujoco_sim import MujocoYamBackend
+        from robotd.robots.yam_station import scene as S
+        from robotd.server import sim_scene
+        self.state_addr = state_addr
+        self._ctl = None
+        self._ctl_lock = threading.Lock()
+        scene = self._control({"op": "camera_scene"})
+        task = scene.get("task") or {}
+        if not task.get("name"):
+            raise RuntimeError(f"robotd at {state_addr} did not say how its scene was built (camera_scene: {scene})")
+        _, cfg = sim_scene(task["name"], task.get("seed"), task.get("args"))
+        self.backend = MujocoYamBackend(cfg)
+        if self.backend.render_fingerprint() != scene["fingerprint"]:
+            raise RuntimeError(f"this build of {task} renders a different scene from robotd's (fingerprint "
+                               f"{self.backend.render_fingerprint()} here, {scene['fingerprint']} in robotd)")
+        self.task, self.lockstep = task, bool(scene["lockstep"])
+        self.serials = {n: "sim" for n in S.CAMERA_NAMES}       # the names, as the real rig's are its serials
+        self.backend.warm_up()                                   # the EGL context, before any client asks
+
+    def _control(self, req: dict) -> dict:
+        """One request on robotd's control socket (one connection, one request at a time)."""
+        with self._ctl_lock:
+            try:
+                if self._ctl is None:
+                    self._ctl = rpc.connect(self.state_addr)
+                rpc.send(self._ctl, req)
+                rep = rpc.recv(self._ctl)
+            except OSError as e:
+                with contextlib.suppress(Exception):
+                    self._ctl.close()
+                self._ctl = None
+                raise RuntimeError(f"no simulated state from robotd at {self.state_addr}: {e}") from None
+            if rep is None:
+                self._ctl = None
+                raise RuntimeError(f"robotd at {self.state_addr} closed the control connection")
+            if not rep.get("ok"):
+                raise RuntimeError(f"robotd refused {req['op']}: {(rep.get('error') or {}).get('message')}")
+            return rep["result"]
+
+    def state(self) -> dict:
+        return self._control({"op": "camera_state"})
+
+    def grab(self, names=None, depth: bool = True) -> dict:
+        names = list(names or self.serials)
+        unknown = [n for n in names if n not in self.serials]
+        if unknown:
+            raise ValueError(f"unknown camera(s) {unknown}; cameras: {sorted(self.serials)}")
+        # lockstep: the state as the request arrives; the wall clock: the newest, read on the render thread
+        return self.backend.render_state(self.state() if self.lockstep else self.state, names, depth)
+
+    def close(self):
+        self.backend.close()
+        with contextlib.suppress(Exception):
+            if self._ctl is not None:
+                self._ctl.close()
 
 
 SKIP_CLIENTS = ("dashboard", "record_")   # the dashboard's live view, and the episode recorders
@@ -231,23 +313,47 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--addr", default="tcp:127.0.0.1:7412", help="where to serve frames (unix:/path or tcp:host:port)")
     ap.add_argument("--robot", default=None, help="robotd's address, for the wrist cameras' poses and the robot clock")
+    ap.add_argument("--sim", action="store_true", help="the simulated station's cameras, rendered from robotd's state "
+                    "(robotd --sim yam --cameras ADDR --control-addr CTL); needs --state")
+    ap.add_argument("--state", default=None, metavar="CTL", help="--sim: robotd's control socket (--control-addr), "
+                    "where the simulated state is read; never the agents' socket")
+    ap.add_argument("--gpu", type=int, default=os.environ.get("ROBOT_GPU"),
+                    help="--sim: the GPU (nvidia-smi index) that renders; one that is not serving models")
+    ap.add_argument("--ready-file", default=None, help="written once frames are served")
     ap.add_argument("--record", default=None, help="run directory for the frames programs take")
     ap.add_argument("--record-max-mb", type=float, default=256,
                     help="frames waiting to be written, at most (MB); grabs past it are not recorded (default 256)")
     ap.add_argument("--parallel-grab", action="store_true",
                     help="read the cameras at the same time (a thread each) instead of one after another")
     args = ap.parse_args()
-    cams_env = os.environ.get("YAM_CAMERAS")
-    if not cams_env:
-        ap.error("set YAM_CAMERAS=name=serial,...")
-    serials = dict(kv.split("=") for kv in cams_env.split(","))
     from robotd.server import _listen
-    cams = Cameras(serials, os.environ.get("YAM_CALIBRATION"), args.robot, parallel=args.parallel_grab)
+    if args.sim:
+        if not args.state:
+            ap.error("--sim needs --state: robotd's control socket")
+        from robotd.backends.egl import use_gpu
+        use_gpu(args.gpu)
+        cams = SimCameras(args.state)
+        where = (f"{', '.join(cams.serials)} of the simulated {cams.task.get('name')} (seed {cams.task.get('seed')}, "
+                 f"{'lockstep' if cams.lockstep else 'wall clock'}), state from {args.state}")
+    else:
+        cams_env = os.environ.get("YAM_CAMERAS")
+        if not cams_env:
+            ap.error("set YAM_CAMERAS=name=serial,...")
+        serials = dict(kv.split("=") for kv in cams_env.split(","))
+        cams = Cameras(serials, os.environ.get("YAM_CALIBRATION"), args.robot, parallel=args.parallel_grab)
+        where = ", ".join(f"{n}={s}" for n, s in serials.items()) + (f", arm state from {args.robot}" if args.robot
+                                                                       else "")
     rec = FrameRecorder(args.record, max_bytes=int(args.record_max_mb * (1 << 20))) if args.record else None
     srv = _listen(args.addr)
-    print(f"camerad: {', '.join(f'{n}={s}' for n, s in serials.items())} on {args.addr}"
-          + (f", arm state from {args.robot}" if args.robot else "") + (f", recording to {args.record}" if rec else ""),
-          flush=True)
+    print(f"camerad: {where} on {args.addr}"
+          + (f", recording to {args.record}" if rec else ""), flush=True)
+    if args.ready_file:
+        with open(args.ready_file, "w") as f:
+            f.write(args.addr)
+
+    def _exit(signum, frame):                     # kill / a closed terminal: close the cameras and the socket
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, _exit)
     try:
         while True:
             try:
