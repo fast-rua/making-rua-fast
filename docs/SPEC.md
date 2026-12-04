@@ -33,6 +33,44 @@ What is taken from ORA is leaf code and facts only (6, "Rule").
 
 ---
 
+## 0. Where it stands (2026-12-04)
+
+**The default configuration, from what was measured.** Pi with DeepSeek-V4.1-Flash-1017 on B200, run with:
+- `--pi-discipline` (default on): `docs/agent/DISCIPLINE.md`, 1 KB, a general way of working with no task knowledge;
+- the full manual at the top of AGENTS.md;
+- `--attach-views`;
+- `--vision`: ORA's SAM3 and Contact-GraspNet through their APIs;
+- continuous camera video, served by camerad, which is the default in simulation;
+- `--pipelined`.
+
+`--planner` is available but off: no episode called the planner. `--context vnext` is available but off: it is
+not needed at the request sizes measured so far.
+
+**Evidence** (`stack_bowls`, realtime simulation, single runs per seed, so these are spreads rather than means):
+
+| configuration | seeds | successes (6/6) | notes |
+|---|---|---|---|
+| Pi, no discipline | 0-4 | 2/5 | the 2026-12-03 runs and the Antigravity ablations |
+| Pi with the discipline, full manual (Antigravity B, at `418e051`) | 0-4 | 4/5 | about half the tokens of Codex |
+| Pi with the discipline, manual with the gripper facts and the queue example (`1c5604b`) | 0-2 | 0/3 | rubric 1.0, 0.75, 0.75. s0 stacked but left the arms out; s1 and s2 left a bowl perched on a rim, 20 mm high |
+| upstream Codex 0.165 harness on the same model | 0-4 | 5/5 | reference only; this repository stays on Pi |
+| Pi with the discipline and the manual moved to disk (C) | 0 | 1/1 | 6× the tokens of B, 79 calls |
+
+**What the runs showed:**
+- The gap was the harness's base prompt, not the simulation or the model. Pi's own system prompt is 2.7 KB of
+  coding-assistant text; Codex's is about 14 KB. The 1 KB discipline closes most of the difference.
+- No configuration produced overlap through the queue. Every model, DeepSeek and Astra, in every harness, either
+  blocks or starts an action and then waits; `--playbook` does not change that (decision-point replay, 216
+  samples). Speed came from fewer retries, not from overlap.
+- The failures left are placement precision (a bowl perched on a rim) and finishing details (arms not returned).
+  These are task competence, not harness defects.
+
+**Open, in this order:**
+1. More seeds on the default configuration, 3-4 runs in parallel (only the success rate is compared, not times).
+2. Whether the `a.wait()`-raises arm (section 5) gets overlap without the escape routes, once the success rate is
+   stable.
+3. The real cell (section 5, Phase 4).
+
 ## 1. Why a new baseline
 
 Four groups of overnight runs on ORA's typed code mode (A–D, 2026-12-02/03, `stack_bowls`, DeepSeek on B200)
