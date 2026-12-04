@@ -1,6 +1,7 @@
 """Stand-ins for ORA's resident SAM3 and Contact-GraspNet services (tests only), on loopback HTTP, answering ORA's
 wire schemas (ora/agent/model_services/resident.py) so that ORA's own clients accept them. They see a synthetic scene
-(`scene`): one red box on a grey table under a camera looking straight down. SAM3 answers the red pixels; CGN
+(`scene`): one red box on a grey table under a camera looking straight down. SAM3 grounds the red pixels and answers a
+point with three masks (squares of 7 and 13 pixels around it, and the box or the table it is on); CGN
 answers, for any target, a grasp whose approach is the camera's +z and whose jaw line is the camera's +x, its contact
 baseline (CGN's origin plus 103.4 mm along the approach) at the target points' centroid: the known answer.
 """
@@ -69,8 +70,9 @@ def _png(text: str) -> np.ndarray:
 
 
 class Services:
-    """Both services on ephemeral loopback ports. delay_s: each answer waits that long; fail: answer 503. Counts
-    every request it answered and the most in flight at once."""
+    """Both services on ephemeral loopback ports. delay_s: each answer waits that long (a number, or {service:
+    seconds}); fail: answer 503. Counts every request it answered and the most in flight at once, in all and per
+    service (max_in_flight_by)."""
 
     def __init__(self):
         ora_pin.load()
@@ -78,6 +80,7 @@ class Services:
         self.models = {"segmentation": dict(SAM3_MODEL_IDENTITY), "grasp_proposals": dict(CONTACT_GRASPNET_MODEL_IDENTITY)}
         self.delay_s, self.fail = 0.0, False
         self.requests, self.in_flight, self.max_in_flight = [], 0, 0
+        self.in_flight_by, self.max_in_flight_by = {}, {}
         self.lock = threading.Lock()
         self.started = time.time()
         self.servers = {name: self._server(name) for name in self.models}
@@ -120,8 +123,13 @@ class Services:
             queries = []
             for i, (u, v) in enumerate(body["points_uv"]):
                 m, score = (mask, 0.9) if mask[v, u] else (~mask, 0.3)
-                queries.append({"query_index": i, "point_uv": [u, v], "error": None,
-                                "candidates": [{"source_index": 0, "score": score, "mask_npy_base64": _npy(m)}]})
+                cands = []
+                for j, (half, sq_score) in enumerate(((3, 0.6), (6, 0.5))):
+                    sq = np.zeros(mask.shape, bool)
+                    sq[max(0, v - half):v + half + 1, max(0, u - half):u + half + 1] = True
+                    cands.append({"source_index": j, "score": sq_score, "mask_npy_base64": _npy(sq)})
+                cands.append({"source_index": 2, "score": score, "mask_npy_base64": _npy(m)})
+                queries.append({"query_index": i, "point_uv": [u, v], "error": None, "candidates": cands})
             return {"schema": "ora.model-service.segment-points.v1", **common, "queries": queries, "image_encodings": 1}
         if path == "/v1/grasp-proposals":
             target = np.load(io.BytesIO(base64.b64decode(body["target_points_npy_base64"])))
@@ -163,10 +171,14 @@ class Services:
                 with services.lock:
                     services.in_flight += 1
                     services.max_in_flight = max(services.max_in_flight, services.in_flight)
+                    services.in_flight_by[name] = services.in_flight_by.get(name, 0) + 1
+                    services.max_in_flight_by[name] = max(services.max_in_flight_by.get(name, 0),
+                                                          services.in_flight_by[name])
                     services.requests.append((name, self.path))
                 try:
-                    if services.delay_s:
-                        time.sleep(services.delay_s)
+                    delay = services.delay_s.get(name, 0.0) if isinstance(services.delay_s, dict) else services.delay_s
+                    if delay:
+                        time.sleep(delay)
                     if services.fail:
                         return self._send(503, {"detail": "mock service down"})
                     reply = services.answer(name, self.path, body)
@@ -174,6 +186,7 @@ class Services:
                 finally:
                     with services.lock:
                         services.in_flight -= 1
+                        services.in_flight_by[name] -= 1
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         server.daemon_threads = True

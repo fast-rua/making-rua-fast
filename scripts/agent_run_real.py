@@ -804,7 +804,8 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         i = a.index("--clearenv")
         binds = [x for n in PI_EXTENSIONS for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         if standin:
-            binds += ["--ro-bind", os.path.join(ar.HERE, "standin_pi.sh"), f"{ar.HARNESS}/standin_pi.sh"]
+            binds += [x for n in ("standin_pi.sh", "standin_vision.py")
+                      for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_PRUNE_AFTER": str(prune[0]),
                "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
                "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
@@ -1146,6 +1147,21 @@ def stop_sim_robotd(proc, ctl: str, notes: list | None):
     shutil.rmtree(ctl, ignore_errors=True)
 
 
+def vision_python(path: str | None) -> str:
+    """--vision-python (default $ORA_PYTHON): the dedicated interpreter the vision proxy runs under (docs/ORA-PIN.md,
+    "An interpreter for the vision proxy"). There is no default: without one, --vision refuses to start, rather than
+    borrow an interpreter that belongs to another checkout."""
+    if not path:
+        raise SystemExit("--vision: ORA_PYTHON is not set. The vision proxy runs under a dedicated interpreter for the "
+                         "pinned ORA (httpx, numpy, pillow, scipy, opencv-python-headless at ORA's locked versions); "
+                         "make one as docs/ORA-PIN.md says (\"An interpreter for the vision proxy\") and set "
+                         "ORA_PYTHON to it, or pass --vision-python")
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path) or not os.access(path, os.X_OK):
+        raise SystemExit(f"--vision: {path} (ORA_PYTHON or --vision-python) is not an executable interpreter")
+    return path
+
+
 def vision_report(path: str | None) -> str:
     """--vision-report: ORA's readiness report (`ora services qualify`), or a directory of them (the newest)."""
     if not path:
@@ -1235,6 +1251,36 @@ def vision_summary(path: str) -> dict:
         b["dur_ms"], b["service_ms"] = dist(b["dur_ms"]), dist(b["service_ms"])
     out["errors"] = [{k: r.get(k) for k in ("t", "op", "error")} for r in rows if not r.get("ok")][:10]
     return out
+
+
+def vision_standin_verdict(run: str) -> dict:
+    """--agent vision-standin's check (scripts/agent/standin_vision.py): RUN/vision/calls.jsonl has a ground, a segment
+    and a grasps call that succeeded, at least one grasps from a kernel action's thread (action-*), and the stand-in
+    reports the pregrasp reached. Its numbers come from the stand-in's last message (RUN/pi/events.jsonl)."""
+    calls = []
+    path = os.path.join(run, "vision", "calls.jsonl")
+    if os.path.exists(path):
+        calls = [json.loads(x) for x in open(path) if x.strip()]
+    ok = lambda op: [c for c in calls if c.get("op") == op and c.get("ok")]     # noqa: E731
+    result = None
+    events = os.path.join(run, "pi", "events.jsonl")
+    if os.path.exists(events):
+        for line in open(events):
+            try:
+                item = (json.loads(line).get("item") or {})
+            except (ValueError, AttributeError):
+                continue
+            text = item.get("text") or ""
+            if item.get("type") == "agent_message" and text.startswith("vision stand-in: {"):
+                result = json.loads(text[len("vision stand-in: "):])
+    checks = {"ground": len(ok("ground")), "segment": len(ok("segment")), "grasps": len(ok("grasps")),
+              "grasps_from_an_action": sum(1 for c in ok("grasps") if str(c.get("thread", "")).startswith("action-")),
+              "reached": bool((result or {}).get("reached"))}
+    passed = all(checks[k] >= 1 for k in ("ground", "segment", "grasps", "grasps_from_an_action")) and checks["reached"]
+    return {"passed": passed, "checks": checks, "threads": sorted({str(c.get("thread")) for c in calls
+                                                                    if c.get("op") != "hello"}),
+            "dur_ms": {op: [c.get("dur_ms") for c in ok(op)] for op in ("ground", "segment", "grasps")},
+            "result": result}
 
 
 def ffmpeg_exe() -> str | None:
@@ -1521,10 +1567,13 @@ def main():
                     "least M m apart")
     ap.add_argument("--scene-arg", action="append", default=[], metavar="KEY=VALUE", help="--sim: a keyword for the scene")
     ap.add_argument("--tag", help="run directory name under " + ar.RUNS)
-    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "prompt-input"], default="codex",
+    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "vision-standin", "prompt-input"],
+                    default="codex",
                     help="codex (the default); pi: Pi 1.3.0 in RPC mode (module docstring); standin: a script that "
                     "probes the sandbox and sends no robot command; pi-standin: the same in Pi's sandbox; "
-                    "prompt-input: Codex renders its model-visible input (no model call)")
+                    "vision-standin (with --vision): scripts/agent/standin_vision.py in Pi's sandbox, which calls "
+                    "vision.ground, segment and grasps (from a kernel.queue action) and moves one arm to a reachable "
+                    "pregrasp; prompt-input: Codex renders its model-visible input (no model call)")
     ap.add_argument("--pi-profile", choices=sorted(PI_PROFILES), default=PI_PROFILE["profile"],
                     help="--agent pi: the model and its endpoint (PI_PROFILES; default %(default)s)")
     ap.add_argument("--endpoint", default=None,
@@ -1617,7 +1666,8 @@ def main():
                          "vision.segment and vision.grasps, run by scripts/vision_proxy.py outside the sandbox with "
                          "ORA's SAM3 and Contact-GraspNet clients and ORA's own mask and grasp code")
     ap.add_argument("--vision-python", default=os.environ.get("ORA_PYTHON"),
-                    help="--vision: ORA's interpreter, for the proxy (default $ORA_PYTHON)")
+                    help="--vision: the vision proxy's interpreter (default $ORA_PYTHON; none: --vision refuses to "
+                         "start); docs/ORA-PIN.md says how to make one")
     ap.add_argument("--vision-report", default=os.environ.get("ORA_SERVICE_REPORT"),
                     help="--vision: ORA's perception readiness report, or a directory of them, the newest used "
                          "(default $ORA_SERVICE_REPORT)")
@@ -1647,7 +1697,9 @@ def main():
     else:
         task = real_yam.TASKS[a.task]
         instruction = a.instruction or task.instruction(towel)
-    pi = a.agent in ("pi", "pi-standin")
+    pi = a.agent in ("pi", "pi-standin", "vision-standin")
+    if a.agent == "vision-standin" and not a.vision:
+        ap.error("--agent vision-standin exercises vision: it needs --vision")
     PI_PROFILE = PI_PROFILES[a.pi_profile]
     a.endpoint = a.endpoint or PI_PROFILE["endpoint"]
     a.key_file = a.key_file or PI_PROFILE["key_file"]
@@ -1697,9 +1749,7 @@ def main():
         ap.error(f"{BWRAP} is missing")
     report = None
     if a.vision:
-        if not a.vision_python or not os.access(os.path.expanduser(a.vision_python), os.X_OK):
-            ap.error("--vision needs ORA's interpreter: --vision-python or $ORA_PYTHON")
-        a.vision_python = os.path.expanduser(a.vision_python)
+        a.vision_python = vision_python(a.vision_python)
         report = vision_report(a.vision_report)
     key = models_reported = None
     if pi:
@@ -1780,7 +1830,9 @@ def main():
     inner = (["/bin/bash", f"{ar.HARNESS}/standin_real.sh", *HIDDEN, record or "/nonexistent"]
              if a.agent == "standin" else
              ["/bin/bash", f"{ar.HARNESS}/standin_pi.sh", f"{sim_ctl}/ctl/control.sock" if sim_ctl else "/nonexistent",
-              *hidden] if a.agent == "pi-standin" else pi_argv() if a.agent == "pi" else
+              *hidden] if a.agent == "pi-standin" else
+             [f"{ar.ROBOT_VENV}/bin/python", f"{ar.HARNESS}/standin_vision.py"] if a.agent == "vision-standin" else
+             pi_argv() if a.agent == "pi" else
              [f"{ar.CODEX_DIR}/bin/codex", "app-server", "--stdio"] if steer
              else ar.agent_argv(a.agent, a.prompt, run, llm))
     inbox = os.path.join(run, "steer", "inbox.jsonl")
@@ -1900,7 +1952,7 @@ def main():
         if push:
             os.makedirs(os.path.join(ws, ".robot", "events"), exist_ok=True)
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
-                            a.agent in ("standin", "pi-standin"), cams_dir,
+                            a.agent in ("standin", "pi-standin", "vision-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
                             prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner, vision=a.vision)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
@@ -2025,7 +2077,7 @@ def main():
                 break
             if pi and time.time() >= next_scan:
                 ar.scan_processes(agent.pid, secret, audit)
-                next_scan = time.time() + (2 if a.agent == "pi-standin" else 30)
+                next_scan = time.time() + (2 if a.agent in ("pi-standin", "vision-standin") else 30)
             if time.time() >= next_ping:                 # robotd still there?
                 try:
                     r._call("ping")
@@ -2165,6 +2217,9 @@ def main():
         finished = (verdict or {}).get("finished")
         if a.agent in ("codex", "pi") and not finished:
             notes.append("the agent never called r.finish()")
+        if a.agent == "vision-standin":
+            meta["vision_standin"] = vision_standin_verdict(run)
+            print("vision stand-in: " + json.dumps(meta["vision_standin"]))
         meta.update(state="done", ended_utc=ar.utc(), wall_s=round(time.time() - t_start, 1), finished=finished,
                     check=(verdict or {}).get("check"), **({"verdict": (verdict or {}).get("verdict")} if a.sim else {}))
         ar.write_json(meta_path, meta)

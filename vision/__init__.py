@@ -10,7 +10,7 @@
 Each call sends its frames to the vision process outside the sandbox, which runs ORA's SAM3 and Contact-GraspNet
 clients and ORA's own mask measurement, mask selection and grasp compilation on them, and returns numpy. Nothing is
 kept between calls. Standard library and numpy only. Thread-safe: each thread has its own connection, so the calls
-work inside kernel.queue(fn) actions.
+work inside kernel.queue(fn) actions; calls to the same model are served one at a time, to different models at once.
 """
 from __future__ import annotations
 
@@ -150,27 +150,36 @@ class Vision:
                 pass
 
     def request(self, op: str, params: dict | None = None, arrays: dict | None = None):
-        """One request and its answer: (reply header, reply arrays). VisionError when it fails."""
+        """One request and its answer: (reply header, reply arrays). VisionError when it fails. A connection the
+        vision process closed while it was idle is replaced once, transparently (every request is free of side
+        effects, so sending it again is safe)."""
         with self._ids_lock:
             rid = next(self._ids)
         header = {"op": op, "params": params or {}, "id": rid, "pid": os.getpid(),
                   "thread": threading.current_thread().name}
-        s = self._socket()
-        try:
-            s.settimeout(self.timeout)
-            _wire.send(s, header, arrays)
-            got = _wire.recv(s)
-        except socket.timeout:
-            self._drop()
-            raise VisionError({"code": "timeout", "message": f"no answer within {self.timeout:g} s"}) from None
-        except BaseException as e:                       # a stopped action too: the connection is in an unknown state
-            self._drop()
-            if isinstance(e, (OSError, _wire.WireError)):
-                raise VisionError({"code": "unavailable", "message": f"the vision process: {e!r}"}) from None
-            raise
-        if got is None:
-            self._drop()
-            raise VisionError({"code": "unavailable", "message": "the vision process closed the connection"})
+        for attempt in (0, 1):
+            reused = getattr(self._local, "sock", None) is not None and getattr(self._local, "pid", None) == os.getpid()
+            s = self._socket()
+            try:
+                s.settimeout(self.timeout)
+                _wire.send(s, header, arrays)
+                got = _wire.recv(s)
+            except socket.timeout:
+                self._drop()
+                raise VisionError({"code": "timeout", "message": f"no answer within {self.timeout:g} s"}) from None
+            except BaseException as e:                   # a stopped action too: the connection is in an unknown state
+                self._drop()
+                if isinstance(e, (BrokenPipeError, ConnectionResetError)) and reused and attempt == 0:
+                    continue                             # closed while idle: connect again
+                if isinstance(e, (OSError, _wire.WireError)):
+                    raise VisionError({"code": "unavailable", "message": f"the vision process: {e!r}"}) from None
+                raise
+            if got is None:
+                self._drop()
+                if reused and attempt == 0:
+                    continue                             # closed while idle: connect again
+                raise VisionError({"code": "unavailable", "message": "the vision process closed the connection"})
+            break
         reply, out = got
         if reply.get("id") != rid:
             self._drop()
@@ -184,25 +193,27 @@ class Vision:
         return self.request("hello")[0]
 
     def ground(self, frame, text: str, k: int = 3) -> list:
-        """SAM3's regions for a short visible description, best first (at most k, 1-3) (docs/VISION.md)."""
+        """SAM3's regions for a description (1-120 characters), best first, at most k (1-3) (docs/VISION.md)."""
         return _regions(*self.request("ground", {"text": text, "k": k}, _frame_arrays(frame)))
 
     def segment(self, frame, points_uv, k: int = 3) -> list:
-        """SAM3's masks for 1-8 independent [u, v] pixel points (at most k per point, 1-3), merged and ordered by
-        ORA's selection (docs/VISION.md)."""
+        """SAM3's masks for 1-8 independent [u, v] pixel points, at most k (1-3) per point, merged and ordered as
+        ORA's selection does (docs/VISION.md)."""
         points = [[int(u), int(v)] for u, v in points_uv]
         return _regions(*self.request("segment", {"points_uv": points, "k": k}, _frame_arrays(frame)))
 
-    def grasps(self, frame, mask, arm: str, scene=(), k: int = 3, seed: int | None = None) -> Grasps:
+    def grasps(self, frame, mask, arm: str, scene=(), k: int = 3, seed: int | None = None,
+               hover_offset_m: float = 0.04) -> Grasps:
         """Contact-GraspNet's grasps of the target `mask` (H x W bool on `frame`) for `arm`, at most k (1-32), best
-        first. scene: other frames whose depth joins the scene the model sees (ORA uses the top camera and the arm's
-        wrist camera). seed: another sample of the model (docs/VISION.md)."""
+        first. scene: up to 4 other frames whose depth joins the scene the model sees. seed: another sample of the
+        model. hover_offset_m: the pregrasp's distance behind the contact, 0.005-0.10 (docs/VISION.md)."""
         arrays = _frame_arrays(frame, rgb=False)
         arrays["mask"] = np.asarray(mask, dtype=bool)
         scene = list(scene.values()) if isinstance(scene, dict) else list(scene)
         for i, f in enumerate(scene):
             arrays.update(_frame_arrays(f, f"scene{i}.", rgb=False))
-        params = {"arm": arm, "k": k, "scene": len(scene), "seed": None if seed is None else int(seed)}
+        params = {"arm": arm, "k": k, "scene": len(scene), "seed": None if seed is None else int(seed),
+                  "hover_offset_m": hover_offset_m}
         return Grasps(*self.request("grasps", params, arrays))
 
     def close(self) -> None:
@@ -241,6 +252,6 @@ def segment(frame, points_uv, k: int = 3) -> list:
     return _default().segment(frame, points_uv, k)
 
 
-def grasps(frame, mask, arm: str, scene=(), k: int = 3, seed: int | None = None) -> Grasps:
+def grasps(frame, mask, arm: str, scene=(), k: int = 3, seed: int | None = None, hover_offset_m: float = 0.04) -> Grasps:
     """Vision.grasps on the default client ($VISION_ADDR)."""
-    return _default().grasps(frame, mask, arm, scene, k, seed)
+    return _default().grasps(frame, mask, arm, scene, k, seed, hover_offset_m)

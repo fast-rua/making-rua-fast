@@ -493,8 +493,8 @@ typed-interface rework.
     (`ora/contracts/rgbd_fusion.py`) and the grasp admission and YAM TCP compilation (`lib/grasp/learned.py`,
     `frames.py`). ORA's typed tool layer (declarations, host dispatch, data interface, published observations) is
     not; nothing binds a call to an observation or keeps state between calls. The agent's API is three functions on
-    frames (`vision.ground`, `vision.segment`, `vision.grasps`); `docs/VISION.md` takes its guidance from ORA's
-    `yam_perception_v1` tool descriptions. Grasp poses come back in the robot client's TCP convention (ORA's public
+    frames (`vision.ground`, `vision.segment`, `vision.grasps`); `docs/VISION.md` states facts only (signatures,
+    returns and frames, error codes, measured times, physical limits), no usage rules. Grasp poses come back in the robot client's TCP convention (ORA's public
     TCP turned by ORA's `TCP_AXES_IN_SITE`), and ORA's YAM action box keeps its floor 7 mm under this table.
 - **ORA tools not ported:** the rest of ORA's toolkit (`ora/agent/toolkit/tools/`: `move_pose`, `grasp_execute`,
   `preview_move`, `check_task` and the others) are motion and inspection wrappers that upstream's `robot` and

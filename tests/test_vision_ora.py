@@ -104,15 +104,82 @@ def test_grasps_compile_to_the_robot_clients_tcp_with_a_known_answer(proxy):
 
 
 def test_segment_selects_with_oras_rule(proxy):
+    """Each point's masks cut to its component and merged across points (IoU >= 0.9), each point's best k, then
+    rank-major: the box point's box (0.9) and the table point's small square (0.6) first, then the second ranks."""
     _, v, _ = proxy
     f = Frame()
     (u0, v0) = np.argwhere(M.red(f.rgb))[0][::-1]
-    regions = v.segment(f, [(int(u0), int(v0)), (2, 2)], k=1)
-    assert len(regions) == 2
-    box, table = regions
-    np.testing.assert_array_equal(box.mask, M.red(f.rgb))
-    assert box.info["sources"] == [{"query_index": 0, "source_index": 0}] and box.info["point_uv"] == [int(u0), int(v0)]
-    assert table.score == pytest.approx(0.3) and table.mask.sum() > box.mask.sum()
+    first = v.segment(f, [(int(u0), int(v0)), (2, 2)], k=1)
+    assert [round(r.score, 2) for r in first] == [0.9, 0.6]
+    np.testing.assert_array_equal(first[0].mask, M.red(f.rgb))
+    assert first[0].info["sources"] == [{"query_index": 0, "source_index": 2}]
+    assert first[0].info["point_uv"] == [int(u0), int(v0)] and first[1].mask.sum() == 6 * 6   # clipped at the corner
+    all3 = v.segment(f, [(int(u0), int(v0)), (2, 2)], k=3)
+    assert [round(r.score, 2) for r in all3] == [0.9, 0.6, 0.6, 0.5, 0.5, 0.3]
+
+
+def test_segment_has_no_tool_surface_cap_of_12_masks(proxy):
+    """Eight points far apart, three masks each: ORA's tool surface delivers at most 12; the service answers 24 and
+    all that stay distinct come back."""
+    _, v, _ = proxy
+    f = Frame()
+    points = [(20 + 17 * i, 100 - 9 * (i % 2)) for i in range(8)]
+    regions = v.segment(f, points, k=3)
+    assert len(regions) > 12
+    with pytest.raises(vision.VisionError) as e:
+        v.segment(f, points + [(5, 5)], k=1)                     # nine: the service's limit is eight
+    assert e.value.code == "invalid_arguments"
+    with pytest.raises(vision.VisionError) as e:
+        v.segment(f, points[:1], k=4)
+    assert e.value.code == "invalid_arguments" and e.value.error["field"] == "k"
+
+
+def test_a_ground_does_not_wait_behind_a_slow_grasps(proxy):
+    """One lock per service: a ground from one thread runs while a slow Contact-GraspNet answers another's grasps,
+    and each service still has one request in flight at most."""
+    services, v, tmp = proxy
+    f = Frame()
+    (r,) = v.ground(f, "red box")
+    services.max_in_flight_by = {}
+    services.delay_s = {"grasp_proposals": 2.0}
+    done = {}
+
+    def slow():
+        t = time.time()
+        v.grasps(f, r.mask, "left")
+        done["grasps"] = (t, time.time())
+    try:
+        th = threading.Thread(target=slow, name="action-slow")
+        th.start()
+        time.sleep(0.4)                                           # the grasps is with the service
+        t = time.time()
+        ground = [threading.Thread(target=lambda: v.ground(f, "red box"), name=f"g{i}") for i in range(2)]
+        for g in ground:
+            g.start()
+        for g in ground:
+            g.join(20)
+        done["ground"] = (t, time.time())
+        th.join(20)
+    finally:
+        services.delay_s = 0.0
+    assert done["ground"][1] < done["grasps"][1]                  # both grounds ended before the grasps
+    assert done["ground"][1] - done["ground"][0] < 1.0
+    assert services.max_in_flight_by == {"segmentation": 1, "grasp_proposals": 1}
+    waits = [c for c in calls(tmp) if c["op"] == "ground"][-2:]
+    assert max(c["waited_ms"] for c in waits) < 1000
+
+
+def test_hover_offset_sets_the_pregrasp_distance_within_oras_bounds(proxy):
+    _, v, _ = proxy
+    f = Frame()
+    (r,) = v.ground(f, "red box")
+    g = v.grasps(f, r.mask, "left", hover_offset_m=0.08)
+    np.testing.assert_allclose(g.approach, 0.08, atol=1e-9)
+    np.testing.assert_allclose(g.pre[0][:3, 3] - g.T[0][:3, 3], [0, 0, 0.08], atol=1e-9)
+    for bad in (0.2, 0.001, "0.04"):
+        with pytest.raises(vision.VisionError) as e:
+            v.grasps(f, r.mask, "left", hover_offset_m=bad)
+        assert e.value.code == "invalid_arguments" and e.value.error["field"] == "hover_offset_m"
 
 
 def test_oras_refusals_come_back_as_errors(proxy):

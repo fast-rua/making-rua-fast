@@ -115,6 +115,27 @@ def test_images_attached_after_the_text_in_the_order_listed(tmp_path, ws):
 
 
 @node
+def test_a_file_over_20_mb_is_not_read_and_says_so(tmp_path, ws):
+    """The same cap as the host's on a pushed report's images (ActionEvents.IMAGE_MAX_BYTES): a sparse PNG of 20 MB
+    and one byte is skipped by its size, before any read; one of exactly 20 MB is attached."""
+    sys.path.insert(0, os.path.join(REPO, "scripts"))
+    import agent_run_real
+    IMAGE_MAX_BYTES = agent_run_real.ActionEvents.IMAGE_MAX_BYTES
+    assert IMAGE_MAX_BYTES == 20 * 2 ** 20
+    small = png(ws / "views" / "a.png")
+    big, edge = ws / "views" / "big.png", ws / "views" / "edge.png"
+    for path, size in ((big, IMAGE_MAX_BYTES + 1), (edge, IMAGE_MAX_BYTES)):
+        with open(path, "wb") as f:
+            f.write(open(small, "rb").read())
+            f.truncate(size)                                  # sparse: no 20 MB written
+    got = attach(tmp_path, ws, f"[views] {json.dumps([str(big), str(edge)])}\n")
+    rec = json.loads(got["notes"][0][len("ora-async-pi:views "):])
+    assert rec["skipped"] == [{"path": str(big), "why": f"larger than 20 MB ({IMAGE_MAX_BYTES + 1} bytes)"}]
+    assert rec["attached"] == 1 and rec["images"][0]["bytes"] == IMAGE_MAX_BYTES
+    assert "big.png (larger than 20 MB" in got["out"]["content"][1]["text"]
+
+
+@node
 def test_missing_files_and_files_that_are_not_images_are_skipped_with_a_note(tmp_path, ws):
     a = png(ws / "views" / "a.png")
     (ws / "notes.txt").write_text("hello")
