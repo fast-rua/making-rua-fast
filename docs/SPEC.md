@@ -371,6 +371,27 @@ by colour masks, and every later arm is measured with perception on. 3c–3e are
 
 ## 6. The agent side: context, system prompt, tools, tutorial layer
 
+**Rule (owner, 2026-12-03): reuse ORA's code; do not build a parallel version.** For tools, context management and the
+system prompt, the fork uses ORA's own modules and policy text from the pinned checkout (`ORA_PIN`), and writes only
+the adapter the fork's API needs. Where that means:
+
+- **TypeScript.** ORA's TypeScript (`ora-pi/src/context/vnext/`, `play/context_images.ts`) is imported from the pin by
+  the Pi extensions; Node 24 runs `.ts` as ORA's own `ora-pi/src/main.ts` does.
+- **Agent-side Python.** ORA's agent-side Python (`ora/agent/toolkit/` lib and tools, `curobo_client.py`,
+  `open_timing.py`) is bound read-only into the sandbox, file by file, or, when it needs the trusted host, runs in
+  the host-side proxy.
+- **Policy text.** ORA's policy text (`ora/policy/...`) is used by path, with its SHA-256 recorded.
+- **What stays hidden.** The scene checks and rubrics stay out of the sandbox.
+
+Each part reports what could not be reused and why.
+
+Self-built parts of the baseline (track A), to be replaced by ORA's where one exists:
+
+- `pi_context.js`'s retention: by Context vNext in 3d.
+- `[views]` handling: by ORA's image attachment in 3e.
+- `pi_reports.js`/`pi_driver.py`: follow ORA's `play/background.ts` design. They stay until ORA's module can run
+  without ORA's Supervisor.
+
 The baseline takes upstream's agent side as it is. ORA's agent-side work comes in only in Phase 3, one part per
 arm. Nothing from ORA's typed code mode (`ora/agent/code_mode/typed/`, the `steps.*` queue, the `wait` tool,
 ToolSurface JSON schemas) is ported. Upstream's `robot` client is the Pythonic interface, and it replaces the
