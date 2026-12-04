@@ -106,6 +106,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -1301,16 +1302,57 @@ class ActionEvents:
     reads it. busy(): an action is running (EVENTS/actions.json), so the episode does not end while the agent waits
     for its report with no turn of its own."""
 
-    def __init__(self, ws: str, deliver):
+    IMAGE_MAX_BYTES = 20 * 2 ** 20                      # a report's image is a camera grid or a view: a few MB at most
+    IMAGE_MAGIC = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
+
+    def __init__(self, ws: str, deliver, tmp: str | None = None):
+        """ws: the workspace as the host sees it; tmp: the sandbox's /tmp as the host sees it (TMP/tmp), if any."""
         self.ws, self.deliver = ws, deliver
+        self.roots = [(ar.WS, ws)] + ([("/tmp", tmp)] if tmp else [])
         self.dir = os.path.join(ws, ".robot", "events")
         self.sent = os.path.join(self.dir, "sent")
         self.tries = {}
         self.log = []                                   # (file, written, delivered, how)
         self.look_asked = self.last_look = 0.0          # staggered: when a look was last asked for
 
-    def _host(self, p: str) -> str:
-        return os.path.join(self.ws, p[len(ar.WS) + 1:]) if p.startswith(ar.WS + "/") else p
+    def _host(self, p: str) -> str | None:
+        """A sandbox path of an image to send, as the host sees it: only under the sandbox's workspace or its /tmp,
+        else None. The event files are written by code in the sandbox, so a path in one is the sandbox's word only."""
+        for inner, outer in self.roots:
+            if isinstance(p, str) and p.startswith(inner + "/"):
+                return os.path.join(outer, os.path.normpath(p[len(inner) + 1:]))
+        return None
+
+    def _copy_image(self, p: str, dst: str) -> str | None:
+        """Copy one image the sandbox names into the events' sent/ directory, or say why not. The file is opened first
+        and the path checked through /proc/self/fd, so neither a `..`, a symlink nor a swap between check and copy can
+        make the host read a file outside the sandbox's workspace or /tmp; only a regular PNG or JPEG under
+        IMAGE_MAX_BYTES is copied."""
+        host = self._host(p)
+        if host is None:
+            return "not under the workspace or /tmp"
+        try:
+            fd = os.open(host, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as e:
+            return f"cannot open: {e.strerror}"
+        try:
+            real = os.readlink(f"/proc/self/fd/{fd}")
+            st = os.fstat(fd)
+            if not any(real.startswith(os.path.realpath(outer) + os.sep) for _, outer in self.roots):
+                return "outside the workspace and /tmp"
+            if not stat.S_ISREG(st.st_mode):
+                return "not a regular file"
+            if st.st_size > self.IMAGE_MAX_BYTES:
+                return f"larger than {self.IMAGE_MAX_BYTES} bytes"
+            with os.fdopen(os.dup(fd), "rb") as f:
+                data = f.read(self.IMAGE_MAX_BYTES + 1)
+            if not data.startswith(self.IMAGE_MAGIC):
+                return "not a PNG or JPEG"
+            with open(dst, "wb") as f:
+                f.write(data)
+            return None
+        finally:
+            os.close(fd)
 
     def _sandbox(self, host: str) -> str:
         return ar.WS + "/" + os.path.relpath(host, self.ws)
@@ -1328,17 +1370,19 @@ class ActionEvents:
             except (OSError, ValueError):
                 continue
             text = (ev.get("text") or f"[action {ev.get('name')}] {ev.get('status')}\n").rstrip("\n")
-            images = []
+            images, text_notes = [], []
             os.makedirs(self.sent, exist_ok=True)
             for k, p in enumerate(ev.get("images") or []):
                 dst = os.path.join(self.sent, f"{n[:-5]}-{k}{os.path.splitext(p)[1] or '.png'}")
-                try:
-                    shutil.copyfile(self._host(p), dst)
+                why = self._copy_image(p, dst)
+                if why is None:
                     images.append(self._sandbox(dst))
-                except OSError:
-                    pass
+                else:
+                    text_notes.append(f"[harness] image not sent: {p}: {why}")
             if ev.get("images"):
                 text += "\n[views] " + json.dumps(ev["images"])
+            if text_notes:
+                text += "\n" + "\n".join(text_notes)
             try:
                 how = self.deliver(text, images)
             except Exception as e:                      # noqa: BLE001 -- again at the next tick, three times
@@ -1885,7 +1929,8 @@ def main():
         operator_events = None if (driver is None or a.no_events) else \
             OperatorEvents(r, lambda text: driver.deliver(text, source="program"))
         action_events = ActionEvents(ws, lambda text, images: driver.deliver(text, source="action", images=images,
-                                                                             detail=a.push_detail)) \
+                                                                             detail=a.push_detail),
+                                     tmp=f"{tmp}/tmp") \
             if (driver is not None and push) else None
         deadline, next_ping = t_agent + a.wall_h * 3600, 0.0
         while True:

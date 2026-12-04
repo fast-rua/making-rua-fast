@@ -446,15 +446,22 @@ def _end_report(a: Action) -> None:
 
 
 _EVENT_SEQ = [0]
+_EVENT_SEQ_LOCK = threading.Lock()
+
+
+def _next_event_seq() -> int:
+    """The next event file's number: reports, looks and pushes are written from several threads."""
+    with _EVENT_SEQ_LOCK:
+        _EVENT_SEQ[0] += 1
+        return _EVENT_SEQ[0]
 
 
 def _write_event(a: Action, report: dict) -> None:
     """One file per report, written whole (a reader never sees half of one): EVENTS/<ms>-<n>-action-NAME.json."""
     d = a.push
     os.makedirs(d, exist_ok=True)
-    _EVENT_SEQ[0] += 1
     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in a.name)[:40] or "action"
-    path = os.path.join(d, f"{int(time.time() * 1000)}-{_EVENT_SEQ[0]:04d}-action-{safe}.json")
+    path = os.path.join(d, f"{int(time.time() * 1000)}-{_next_event_seq():04d}-action-{safe}.json")
     with open(path + ".tmp", "w") as f:
         json.dump(dict(report, kind="action", written=round(time.time(), 3)), f)
     os.replace(path + ".tmp", path)
@@ -903,11 +910,16 @@ def push(text: str, images=None, cameras: bool = False) -> bool:
     body = str(text)
     if len(body) > PUSH_MAX_CHARS:
         body = body[:PUSH_MAX_CHARS] + f" ... [{len(body) - PUSH_MAX_CHARS} characters cut]"
-    given = [os.path.abspath(str(p)) for p in (images or [])]
-    shown = [p for p in given[:PUSH_MAX_IMAGES] if os.path.isfile(p)]
-    notes = [f"[push {n}] no such image: {p}" for p in given[:PUSH_MAX_IMAGES] if not os.path.isfile(p)]
-    if len(given) > PUSH_MAX_IMAGES:
-        notes.append(f"[push {n}] {len(given) - PUSH_MAX_IMAGES} more images left out (at most {PUSH_MAX_IMAGES})")
+    if isinstance(images, (str, os.PathLike)):          # one path, not a list of its characters
+        images = [images]
+    room = PUSH_MAX_IMAGES - (1 if cameras else 0)       # the camera grid counts as one of them
+    given = [os.path.abspath(os.fspath(p)) for p in (images or [])]
+    shown = [p for p in given[:room] if os.path.isfile(p)]
+    notes = [f"[push {n}] no such image: {p}" for p in given[:room] if not os.path.isfile(p)]
+    if len(given) > room:
+        notes.append(f"[push {n}] {len(given) - room} more images left out (at most {PUSH_MAX_IMAGES} with the "
+                     f"camera grid)" if cameras else
+                     f"[push {n}] {len(given) - room} more images left out (at most {PUSH_MAX_IMAGES})")
     if cameras:
         from robot import viz
         with _REPORT_LOCK:                        # the reports' connection, one user at a time
@@ -927,8 +939,7 @@ def push(text: str, images=None, cameras: bool = False) -> bool:
         return False
     _journal("push", a, number=n, images=len(shown))
     os.makedirs(d, exist_ok=True)
-    _EVENT_SEQ[0] += 1
-    path = os.path.join(d, f"{int(time.time() * 1000)}-{_EVENT_SEQ[0]:04d}-push-{n}.json")
+    path = os.path.join(d, f"{int(time.time() * 1000)}-{_next_event_seq():04d}-push-{n}.json")
     with open(path + ".tmp", "w") as f:
         json.dump({"name": f"push-{n}", "status": "push", "ok": True, "phase": "push", "kind": "push",
                    "text": text_out, "images": list(dict.fromkeys(shown)), "t0": round(now, 3),
