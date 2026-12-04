@@ -62,7 +62,8 @@ which forwards POST /v1/chat/completions and GET /v1/models to --endpoint with t
 which never enters the sandbox: Pi's models.json holds the episode's token. AGENTS.md differs from Codex's only where
 it names Codex or its tools (PI_AGENTS_MD) and in the bash time limit's line. RUN/pi/ holds the Pi side: home/ (Pi's
 agent directory and its session), session.jsonl (a copy), rpc.jsonl (the RPC stream both ways), driver.jsonl (each
-message's hand-over and each request's record), requests.jsonl (the model proxy's), first-request.json, stderr.log.
+message's hand-over and each request's record), requests.jsonl (the model proxy's), first-request.json, stderr.log,
+and with --dump-requests request-bodies/ (every request's body as sent; scripts/decision_replay.py reads them).
 meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
 prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
@@ -1247,6 +1248,9 @@ def main():
                     help="--agent pi: the model's OpenAI-compatible endpoint, reached from here only (default: the profile's)")
     ap.add_argument("--key-file", default=None, help="--agent pi: the JSON file holding the endpoint's key (default: the profile's)")
     ap.add_argument("--key-name", default=None, help="--agent pi: the key's entry in --key-file (default: the profile's)")
+    ap.add_argument("--dump-requests", action="store_true",
+                    help="--agent pi: the model proxy saves every request's body (pi/request-bodies/: gzip, each image "
+                    "once by its hash), so that a decision replay needs no reconstruction")
     ap.add_argument("--pi-retries", type=int, default=3,
                     help="--agent pi: Pi's retries of a failed model request (2, 4, 8 ... s apart; 0: none)")
     ap.add_argument("--prompt", default=ar.PROMPT, help="the first user message (AGENTS.md carries the rest)")
@@ -1480,7 +1484,8 @@ def main():
                                     "driver": "scripts/agent/pi_driver.py"} if steer else None,
                        "images": {"prune_after": a.prune_images, "keep": a.prune_keep,
                                   "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"},
-                       "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False}} if pi else
+                       "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False,
+                       "request_bodies": "pi/request-bodies" if a.dump_requests else None}} if pi else
                {"codex": {"version": ar.codex_version(), "model": llm["model"], "reasoning_effort": llm["effort"],
                           "service_tier": tier or "default", "login": os.path.dirname(ar.CODEX_AUTH),
                           "argv": inner, "config": config, "prompt": a.prompt,
@@ -1518,7 +1523,8 @@ def main():
         forwards = [Forward(f"{tmp}/sock/robot.sock", *tcp(a.robot)), Forward(f"{tmp}/sock/cameras.sock", *tcp(cam_addr))]
         if pi:                                           # the key stays in this process: the model proxy adds it
             proxy = ar.ModelProxy(f"{tmp}/egress/model.sock", a.endpoint, key, a.tag, password, None,
-                                  os.path.join(run, "pi", "requests.jsonl"), os.path.join(run, "pi", "first-request.json"))
+                                  os.path.join(run, "pi", "requests.jsonl"), os.path.join(run, "pi", "first-request.json"),
+                                  os.path.join(run, "pi", "request-bodies") if a.dump_requests else None)
         else:
             proxy = ar.EgressProxy(f"{tmp}/egress/proxy.sock", password, llm["egress"],
                                    os.path.join(run, "codex", "egress.jsonl"))

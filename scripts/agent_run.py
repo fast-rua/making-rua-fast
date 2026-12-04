@@ -128,12 +128,14 @@ import base64
 import ctypes
 import datetime
 import glob
+import gzip
 import hashlib
 import hmac
 import http.client
 import inspect
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -676,7 +678,13 @@ class ModelProxy:
     usage its stream or reply reported (self.requests holds the same); a connection closed before any request is a line
     with "empty": true. The first chat request's body goes to first_path: what the model saw at the start. An http://
     endpoint (a loopback tunnel) is reached without TLS; a streamed reply's first token (content, reasoning or a tool
-    call) is timed (ttft_s) and the model it names recorded (resp_model)."""
+    call) is timed (ttft_s) and the model it names recorded (resp_model). dump_dir (--dump-requests): every chat
+    request's body as sent, the k-th as dump_dir/{k:05d}.json.gz, each image's base64 data replaced by
+    `data:MIME;sha256,DIGEST` (the SHA-256 of the base64 text) and kept once as dump_dir/images/DIGEST.bin (decoded; or
+    .b64, the text as sent, when decoding and encoding again would not give it back), and one line per body in
+    dump_dir/index.jsonl (k, wall, bytes, sha256 of the body as sent, images). Written by a thread of its own, in
+    order, so that no request waits for it; close() waits until all are written. Putting the images back gives the
+    body byte for byte (scripts/decision/dr_requests.py dumped_body)."""
 
     TIMEOUT = 600.0                                      # s without a byte from the gateway (Pi's own limit is 300)
     ROUTES = {("POST", "/v1/chat/completions"): "/chat/completions", ("GET", "/v1/models"): "/models"}
@@ -684,8 +692,10 @@ class ModelProxy:
             "trailer", "transfer-encoding", "upgrade", "host", "content-length", "authorization", "x-session-id",
             "accept-encoding"}                         # hop-by-hop, recomputed, or set here
 
+    DUMP_IMAGE = re.compile(rb"data:([A-Za-z0-9.+/-]+);base64,([A-Za-z0-9+/=]+)")
+
     def __init__(self, path: str, endpoint: str, key: str, session: str, token: str, ca: str, log_path: str,
-                 first_path: str):
+                 first_path: str, dump_dir: str | None = None):
         u = urllib.parse.urlsplit(endpoint)
         self.tls = u.scheme != "http"
         self.host, self.port, self.base = u.hostname, u.port or (443 if self.tls else 80), u.path.rstrip("/")
@@ -694,6 +704,12 @@ class ModelProxy:
         self.ctx = ssl.create_default_context(cafile=ca or None) if self.tls else None
         self.first_path, self.requests, self.previous = first_path, [], []
         self.log, self.lock = open(log_path, "a"), threading.Lock()
+        self.dump_dir, self.dumped, self.dump_q = dump_dir, 0, None
+        if dump_dir:
+            os.makedirs(os.path.join(dump_dir, "images"), exist_ok=True)
+            self.dump_q = queue.Queue()
+            self.dump_thread = threading.Thread(target=self._dump_loop, daemon=True)
+            self.dump_thread.start()
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.srv.bind(path)
         self.srv.listen(16)
@@ -789,6 +805,10 @@ class ModelProxy:
                 if route == "/chat/completions" and not os.path.exists(self.first_path):
                     with open(self.first_path, "wb") as out:
                         out.write(body)
+                if route == "/chat/completions" and self.dump_q is not None:
+                    with self.lock:
+                        k, self.dumped = self.dumped, self.dumped + 1
+                    self.dump_q.put((k, entry["wall"], body))
             conn.settimeout(None)
             up = (http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=self.TIMEOUT)
                   if self.tls else http.client.HTTPConnection(self.host, self.port, timeout=self.TIMEOUT))
@@ -833,6 +853,45 @@ class ModelProxy:
             entry["dur_s"] = round(time.time() - t0, 3)
             self._record(entry)
 
+    def _dump_one(self, k: int, wall: float, body: bytes):
+        images = []
+
+        def keep(m):
+            data = m.group(2)
+            digest = hashlib.sha256(data).hexdigest()
+            stem = os.path.join(self.dump_dir, "images", digest)
+            if not (os.path.exists(stem + ".bin") or os.path.exists(stem + ".b64")):
+                try:
+                    raw = base64.b64decode(data, validate=True)
+                    exact = base64.b64encode(raw) == data
+                except ValueError:
+                    exact = False
+                with open(stem + (".bin" if exact else ".b64"), "wb") as f:
+                    f.write(raw if exact else data)
+            images.append(digest)
+            return b"data:" + m.group(1) + b";sha256," + digest.encode()
+
+        slim = self.DUMP_IMAGE.sub(keep, body)
+        with gzip.open(os.path.join(self.dump_dir, f"{k:05d}.json.gz"), "wb", compresslevel=3) as f:
+            f.write(slim)
+        with open(os.path.join(self.dump_dir, "index.jsonl"), "a") as f:
+            f.write(json.dumps({"k": k, "wall": wall, "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest(),
+                                "images": images}) + "\n")
+
+    def _dump_loop(self):
+        while True:
+            item = self.dump_q.get()
+            try:
+                if item is None:
+                    return
+                self._dump_one(*item)
+            except Exception as e:                                      # noqa: BLE001 -- the model request goes on
+                with self.lock:
+                    self.log.write(json.dumps({"wall": round(time.time(), 3), "dump_error": repr(e)}) + "\n")
+                    self.log.flush()
+            finally:
+                self.dump_q.task_done()
+
     def summary(self, t_agent: float) -> dict:
         """The model requests and their tokens, per request and in total: input (prompt tokens, cached included),
         cached, output (completion tokens, reasoning included), reasoning, as the gateway's usage reported them; the
@@ -866,6 +925,9 @@ class ModelProxy:
 
     def close(self):
         self.srv.close()
+        if self.dump_q is not None:                      # every body written before the run ends
+            self.dump_q.put(None)
+            self.dump_thread.join(120)
         with self.lock:
             self.log.close()
 
