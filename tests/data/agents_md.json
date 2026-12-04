@@ -14,8 +14,8 @@
     "--print",
     "agents-md"
    ],
-   "bytes": 54798,
-   "sha256": "e7806b279e36fc87359d7bd5d5b07e4cae4e92e278751f9a98c600bf2d0f52b9"
+   "bytes": 55834,
+   "sha256": "bf51b917d8337adf0b66ece8d6c5945d3d27017ce993091a9025cf254b179009"
   },
   "pi-stack_bowls-s0": {
    "argv": [
@@ -28,8 +28,8 @@
     "--print",
     "agents-md"
    ],
-   "bytes": 53368,
-   "sha256": "96de00d76f2a71fc6f603fc53eadf4f55a114ac03d0a18894183b8566923a4d4"
+   "bytes": 54404,
+   "sha256": "efa3a2ee9cb086af51e70aed7426713c8a48277e32249ea7b92b80f01eb5c9be"
   },
   "codex-stack_bowls-s0-lockstep": {
    "argv": [

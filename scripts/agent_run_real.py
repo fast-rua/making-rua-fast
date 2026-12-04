@@ -1677,9 +1677,10 @@ def main():
                          "result (scripts/agent/pi_views.js), instead of a read call each; AGENTS.md says so")
     ap.add_argument("--attach-views-max", type=int, default=4, metavar="N",
                     help="--attach-views: at most N images per result (the rest stay as paths; default %(default)s)")
-    ap.add_argument("--pi-discipline", action="store_true",
+    ap.add_argument("--pi-discipline", action=argparse.BooleanOptionalAction, default=True,
                     help="--agent pi: docs/agent/DISCIPLINE.md (a general way of working, no task knowledge) before "
-                         "AGENTS.md's task; its SHA-256 is in meta.json")
+                         "AGENTS.md's task, on by default (stack_bowls seeds 0-4: 4/5 with it, 2/5 without); its "
+                         "SHA-256 is in meta.json; --no-pi-discipline leaves it out")
     ap.add_argument("--planner", action="store_true",
                     help="ORA's cuRobo V2 planner service for the agent (scripts/planner_service.py, docs/PLANNER.md): "
                          "started outside the sandbox, reached through one socket, every call logged in "
