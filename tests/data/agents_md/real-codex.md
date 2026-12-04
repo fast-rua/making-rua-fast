@@ -389,6 +389,7 @@ speed cap in the table plane, for working near people. `r.description["fence"]` 
 
 - A command returns `Result(status, reason, t, duration, at)`. `status` is one of `done`, `stopped` (a condition fired), `replaced` or `timeout`. `at` is the state when it ended; `goal` the pose(s) free axes settled on.
 - A move's or path's Result has `end_error`: per arm, the measured TCP against the commanded end, `{"m", "dx", "dy", "dz", "short_along_m", "clipped"}` (m, world, measured minus commanded; `short_along_m`: how far short of the end along the way it moved; `clipped`: its command was held back at the end), shown in its repr (`off 44 mm [dx +11, dy -0, dz +42]`). A move that arrives ends `done` with reason `reached`; `blocked` when the TCP is more than `r.description["blocked_along_m"]` (0.015 m) short along the way it moved, or was held back and is more than `short_tolerance_m` off; `short` when it is more than `r.description["short_tolerance_m"]` (0.030 m) off. Under compliance it is `reached`. `then={"reached": ...}` does not run on `short` or `blocked`.
+- `res.reached`, `res.short` (reason `short` or `blocked`), `res.stalled` and `res.ok` (status `done` or `stopped`) are booleans.
 - A condition firing is normal. Read `reason`.
 - Exceptions mean something you did not ask for:
   - `Aborted` (the motion could not go on: the arm could not track its path, `cannot_track`; a `then=`/`on=` command was refused as it fired; a gripper jammed, `gripper_overload`). `e.result` is its Result and the arm holds where it is: look at what happened, then decide;

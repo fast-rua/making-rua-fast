@@ -33,12 +33,12 @@ def _start(tmp_path, **desc_over):
 def test_a_free_move_is_reached_with_its_small_end_error(tmp_path):
     r = _start(tmp_path)
     res = r.move(ABOVE, ee="left", duration=3)
-    assert res.status == "done" and res.reason == "reached" and res.ok
+    assert res.status == "done" and res.reason == "reached" and res.reached and not res.short and res.ok
     e = res.end_error["left"]
     assert e["m"] < 0.005 and set(e) == {"m", "dx", "dy", "dz", "short_along_m", "clipped"}
     assert "off" in repr(res) and "dz" in repr(res)
     res = r.move(r.state().q(r.description["arm_joints"]["left"]), joints=r.description["arm_joints"]["left"])
-    assert res.reason == "reached" and res.end_error["left"]["m"] < 0.005             # a joint move: its end pose by FK
+    assert res.reached and res.end_error["left"]["m"] < 0.005             # a joint move: its end pose by FK
     r._call("shutdown")
 
 
@@ -47,7 +47,7 @@ def test_a_move_stopped_by_the_table_is_blocked(tmp_path):
     r.move(ABOVE, ee="left", duration=3)
     for kw in ({"duration": 3}, {"line": True}):
         res = r.move(INTO_TABLE, ee="left", **kw)
-        assert res.status == "done" and res.reason == "blocked" and res.ok
+        assert res.status == "done" and res.reason == "blocked" and res.short and not res.reached and res.ok
         e = res.end_error["left"]
         assert e["dz"] > 0.03 and e["short_along_m"] > 0.03
         assert "blocked" in repr(res) and f"dz {e['dz'] * 1000:+.0f}" in repr(res)
@@ -60,7 +60,7 @@ def test_short_when_off_beyond_the_tolerance_but_not_along_the_way(tmp_path):
     r = _start(tmp_path, blocked_along_m=1.0)
     r.move(ABOVE, ee="left", duration=3)
     res = r.move(INTO_TABLE, ee="left", duration=3)
-    assert res.reason == "short"
+    assert res.reason == "short" and res.short
     r._call("shutdown")
 
 
@@ -74,3 +74,11 @@ def test_then_keyed_on_reached_does_not_run_on_a_blocked_move(tmp_path):
     r.step(25)
     assert abs(r.state().q(finger)[0] - w0) < 0.002
     r._call("shutdown")
+
+
+def test_result_booleans():
+    R = lambda reason, status="done": robot.Result({"op": "gripper", "status": status, "reason": reason, "duration": 1})
+    assert R("stalled").stalled and not R("stalled").reached and R("stalled").ok
+    assert R("short").short and R("blocked").short and not R("reached").short
+    assert not R("cannot_track", "aborted").ok
+    assert R("reached").end_error is None

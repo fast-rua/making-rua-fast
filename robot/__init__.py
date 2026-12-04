@@ -188,7 +188,7 @@ class Result:
     """status: done | stopped (a condition fired) | replaced | timeout | aborted; reason: why (a condition's name,
     'reached', 'short', 'blocked', 'stalled', 'max_travel', 'cannot_track', ...); at: state when it ended.
     end_error: per arm, the measured TCP against the move's commanded end ({"m", "dx", "dy", "dz", "short_along_m",
-    "clipped"}; moves and paths only)."""
+    "clipped"}; moves and paths only). reached / short / stalled / ok: booleans (short: reason 'short' or 'blocked')."""
 
     def __init__(self, d):
         self.raw = d
@@ -205,6 +205,18 @@ class Result:
     @property
     def ok(self):
         return self.status in ("done", "stopped")
+
+    @property
+    def reached(self):
+        return self.reason == "reached"
+
+    @property
+    def short(self):
+        return self.reason in ("short", "blocked")
+
+    @property
+    def stalled(self):
+        return self.reason == "stalled"
 
     def __repr__(self):
         extra = f", width={self.width:.4f}" if self.width is not None else ""
