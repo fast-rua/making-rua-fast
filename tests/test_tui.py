@@ -425,3 +425,27 @@ def test_play_takes_the_launchers_flags_and_sets_seed_and_tag():
     assert split_flags(["--sim=pick_cube", "--seed=5"]) == (["--sim=pick_cube"], 5, None)
     with pytest.raises(ValueError):
         Session(["--task", "fold_towel"], home="/tmp/nowhere-tui-test")
+
+
+def test_tail_reads_a_large_log_in_one_pass_and_skips_unwanted_lines(tmp_path):
+    """A view opened late reads robotd's request log from the episode's start: tens of MB of polling on the real cell.
+    Tail splits it once (not line by line over the rest) and parses only the lines `keep` names."""
+    import json as _json
+    import time as _time
+    from tui.adapter import ROBOT_KEEP, Tail
+    p = tmp_path / "requests.jsonl"
+    poll = _json.dumps({"n": 0, "req": {"op": "state"}, "rep": {"ok": True, "result": {"x": "y" * 2000}}}) + "\n"
+    cmd = _json.dumps({"n": 1, "wall": 1.0, "req": {"op": "command", "spec": {"op": "move_to"}}}) + "\n"
+    with open(p, "w") as f:
+        for i in range(20000):
+            f.write(cmd if i % 1000 == 0 else poll)
+        f.write('{"partial": ')
+    t = Tail(str(p), keep=ROBOT_KEEP)
+    t0 = _time.monotonic()
+    recs = t.lines()
+    assert _time.monotonic() - t0 < 5.0
+    assert len(recs) == 20 and all(r["req"]["op"] == "command" for r in recs)
+    assert t.lines() == []                                   # the partial line waits
+    with open(p, "a") as f:
+        f.write('"x"}\n')
+    assert Tail(str(p)).lines()[-1] == {"partial": "x"}

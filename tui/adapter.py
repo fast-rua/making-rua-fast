@@ -57,11 +57,18 @@ def newest_running(runs: str = RUNS) -> str | None:
     return best[1] if best else None
 
 
-class Tail:
-    """The new complete lines of a growing JSON-lines file, parsed (a partial last line waits for the next call)."""
+#: the robotd requests the view shows (self.robot: r.finish() and the robot commands), found before parsing
+ROBOT_KEEP = (b'"op": "command"', b'"op": "finish"')
 
-    def __init__(self, path: str, start: int = 0):
-        self.path, self.pos = path, start
+
+class Tail:
+    """The new complete lines of a growing JSON-lines file, parsed (a partial last line waits for the next call).
+    keep: bytes that a wanted line contains (any of them); other lines are skipped unparsed. robotd's request log on
+    the real cell grows by tens of MB in minutes (the dashboard's and camerad's polling), and a view opened late reads
+    it from the episode's start."""
+
+    def __init__(self, path: str, start: int = 0, keep: tuple | None = None):
+        self.path, self.pos, self.keep = path, start, keep
 
     def lines(self) -> list:
         try:
@@ -70,10 +77,14 @@ class Tail:
                 data = f.read()
         except OSError:
             return []
+        end = data.rfind(b"\n")
+        if end < 0:
+            return []
+        self.pos += end + 1
         out = []
-        while b"\n" in data:
-            line, data = data.split(b"\n", 1)
-            self.pos += len(line) + 1
+        for line in data[:end].split(b"\n"):
+            if self.keep is not None and not any(k in line for k in self.keep):
+                continue
             try:
                 rec = json.loads(line)
             except ValueError:
@@ -153,7 +164,7 @@ class Adapter:
             (Tail(os.path.join(run, "pi", "rpc.jsonl")), self.rpc),
             (Tail(os.path.join(run, "pi", "driver.jsonl")), self.driver),
             (Tail(os.path.join(run, "pi", "events.jsonl")), self.standin),
-            *([(Tail(os.path.join(record, "requests.jsonl"), int(rd.get("requests_offset") or 0)), self.robot)]
+            *([(Tail(os.path.join(record, "requests.jsonl"), int(rd.get("requests_offset") or 0), ROBOT_KEEP), self.robot)]
               if record else []),
         ]
         self.last_wall, self.standins, self.reports, self.calls = None, 0, set(), {}
