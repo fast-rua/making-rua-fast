@@ -5,6 +5,7 @@ import numpy as np
 
 from robotd.robots.yam_station.scene import Cloth, Obj, SceneConfig
 from tasks import Task
+from tasks import stack_bowls
 
 RED, GREEN, BLUE = (0.85, 0.15, 0.15, 1), (0.15, 0.7, 0.2, 1), (0.2, 0.4, 0.8, 1)
 
@@ -176,4 +177,7 @@ TASKS = {t.name: t for t in [
          "A red towel, 30 x 22 cm, lies flat on the table. The table ends 0.52 m in front of the arm bases. Fold it "
          "once in half, edge to edge. Leave it lying folded on the table, then call r.finish() with a short summary.",
          _fold_towel_check),
+    # ORA's stack_bowls: its bowls, seeded start places and instruction, scored by ORA's own reading (needs the pinned
+    # ORA checkout: docs/ORA-PIN.md)
+    Task("stack_bowls", "yam_station", stack_bowls.scene, stack_bowls.INSTRUCTION, stack_bowls.check),
 ]}

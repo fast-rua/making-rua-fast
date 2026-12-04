@@ -1,9 +1,10 @@
 """MuJoCo scene of the bimanual I2RT YAM station (`yam_station_linear_4310_d405`, i2rt v1.4.0).
 
 i2rt's station MJCF carries kinematics and inertia only. This module adds what a simulation needs: the table, the
-objects, one torque motor per arm joint and per gripper, joint armature and friction, finger friction, and the three
-D405 cameras. The world frame is the cell's public frame: the origin midway between the arm bases on the table top,
-+x forward, +z up, so the left base is at y = +0.305 and the right one at y = -0.305 (ORA's `yam_station` convention).
+objects, one torque motor per arm joint and per gripper, joint armature and friction, finger friction, the three
+D405 cameras and the fixed front camera. The world frame is the cell's public frame: the origin midway between the arm
+bases on the table top, +x forward, +z up, so the left base is at y = +0.305 and the right one at y = -0.305 (ORA's
+`yam_station` convention).
 """
 from __future__ import annotations
 
@@ -24,6 +25,14 @@ ARM_JOINTS = {arm: [f"{arm}_joint{i}" for i in range(1, 7)] for arm in ARMS}
 FINGER_JOINTS = {arm: (f"{arm}_joint7", f"{arm}_joint8") for arm in ARMS}
 TCP_SITES = {arm: f"tcp_{arm}" for arm in ARMS}
 CAMERAS = {"left_wrist": "left_camera", "right_wrist": "right_camera", "top": "top_camera"}   # name -> body
+# Cameras fixed in the world (on no body): where each stands and the point it looks at (world), the direction that is up
+# in its image (MuJoCo's up hint), its vertical field of view and its image size. `front` is ORA's physics cell's
+# (ORA ad39f728e: sim_cell.DEFAULT_WORLD["fixed_cameras"]["front"], scene.SIM_FOVY_DEG["fixed"], SIM_IMAGE_SIZE: an
+# 848 x 480 D435i view) high over the arms' bases, looking forward and down at the table, raised by the 93 mm its table
+# lies below the bases there (here the table top is the base plane), so it sees the table as ORA's does.
+FIXED_CAMERAS = {"front": {"position_m": (0.06, 0.09, 0.98 + 0.093), "look_at_m": (0.43, 0.01, -0.09 + 0.093),
+                           "up_hint": (1.0, 0.0, 0.0), "fovy_deg": 42.0, "size_px": (848, 480)}}
+CAMERA_NAMES = (*CAMERAS, *FIXED_CAMERAS)
 FINGER_OPEN_M = 0.04695              # per finger; the opening between the pads is twice the joint7 travel
 # Motor limits (DM4340 on joints 1-3, DM4310 on 4-6 and the gripper), from ORA's yam_station table.
 TORQUE_LIMIT_NM = [28.0, 28.0, 28.0, 10.0, 10.0, 10.0]
@@ -120,6 +129,11 @@ class Part:
     solimp: tuple | None = None    #   touching pair sets the contact's parameters
     priority: int = 0
     condim: int = 4
+    mesh: object = None            # shape "mesh": its points and faces (vessel.Mesh: vertices, faces; no faces: the
+                                   #   convex hull of the points), in the part's frame
+    contype: int = 1               # MuJoCo's contact bits (two geoms touch when one's contype meets the other's
+    conaffinity: int = 1           #   conaffinity): 0, 0 for a part that is only seen (see build_spec)
+    group: int = 0                 # geom group: 3 is hidden from the cameras (a part that only collides)
 
 
 @dataclass
@@ -139,6 +153,10 @@ class Obj:
     solimp: tuple | None = None
     priority: int = 0
     condim: int = 4
+    mesh: object = None            # the main geom's mesh, contact bits and group (see Part)
+    contype: int = 1
+    conaffinity: int = 1
+    group: int = 0
     hollow: bool = False           # a thin shell (a ping-pong ball): inertia of the surface, not of a solid
     air: bool = False              # air drag and lift (MuJoCo's ellipsoid fluid model; needs SceneConfig.air)
     drag: float = 0.25             # with air: MuJoCo's blunt drag coefficient (C rho A v^2: 0.25 is a sphere's Cd 0.5)
@@ -274,8 +292,8 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.noslip_iterations = 2
-    spec.visual.global_.offwidth = max(cfg.camera_width, 640)
-    spec.visual.global_.offheight = max(cfg.camera_height, 480)
+    spec.visual.global_.offwidth = max(cfg.camera_width, 640, *(c["size_px"][0] for c in FIXED_CAMERAS.values()))
+    spec.visual.global_.offheight = max(cfg.camera_height, 480, *(c["size_px"][1] for c in FIXED_CAMERAS.values()))
     _shift_world_children(spec, STATION_TO_WORLD_Y)
 
     # Joint dynamics: reflected rotor inertia, a little damping and friction (real motors are not ideal).
@@ -378,10 +396,20 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
         body = wb.add_body(name=o.name, pos=list(o.pos), quat=list(o.quat))
         if not o.fixed:
             body.add_freejoint(name=f"{o.name}_free")
+        meshes = {}                             # one asset per distinct mesh of the object (a vessel's 20 wedges: one)
         for p in object_parts(o):
+            mesh = {}
+            if p.shape == "mesh":
+                if p.mesh not in meshes:
+                    meshes[p.mesh] = f"{o.name}_mesh{len(meshes)}"
+                    made = spec.add_mesh(name=meshes[p.mesh], uservert=[v for pt in p.mesh.vertices for v in pt])
+                    if p.mesh.faces:
+                        made.userface = [v for face in p.mesh.faces for v in face]
+                mesh = {"meshname": meshes[p.mesh]}
             g = body.add_geom(name=p.name, type=GEOM_TYPES[p.shape], size=list(p.size), pos=list(p.pos),
                               quat=list(p.quat), mass=p.mass, rgba=list(p.rgba), friction=list(p.friction),
-                              condim=p.condim, priority=p.priority)
+                              condim=p.condim, priority=p.priority, contype=p.contype, conaffinity=p.conaffinity,
+                              group=p.group, **mesh)
             if p.solref is not None:
                 g.solref = list(p.solref)
             if p.solimp is not None or p.solref is not None:     # (dmin, dmax, width[, midpoint, power])
@@ -412,7 +440,10 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
         # pinch holds (5-50 N, lift, carry, shake) and the knot primitives came out the same with either
         spec.option.solver = mujoco.mjtSolver.mjSOL_CG
 
-    object_geoms = {p.name for o in cfg.objects for p in object_parts(o)}
+    # The objects' geoms that touch anything (not a part that is only seen, contype = conaffinity = 0, which stays so).
+    # A vessel's wall wedges (contype 8, vessel.py) are among them: they take the cloth's and the ropes' bits as any
+    # object does, and still never meet each other (no geom's conaffinity has bit 8).
+    object_geoms = {p.name for o in cfg.objects for p in object_parts(o) if p.contype or p.conaffinity}
     # Cloth (collision bit 2) touches the table, the floor, objects and the cloth pads, but not the arm links: their
     # collision geometry is each mesh's convex hull, far larger than the real parts (the gripper housing's hull
     # reaches down around the fingers and traps cloth between itself and the pads).
@@ -448,6 +479,10 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
     # its -z with +y up, so it sits in the optical frame turned half a turn about x.
     for cam, body_name in CAMERAS.items():
         spec.body(body_name).add_camera(name=cam, quat=[0, 1, 0, 0], fovy=cfg.camera_fovy_deg)
+    for cam, c in FIXED_CAMERAS.items():
+        made = wb.add_camera(name=cam, pos=list(c["position_m"]), fovy=c["fovy_deg"])
+        made.alt.type = mujoco.mjtOrientation.mjORIENTATION_XYAXES
+        made.alt.xyaxes = _look_at(c["position_m"], c["look_at_m"], c["up_hint"])
 
     # Motors: joint-space PD servos, force = kp*(ctrl - q) - kd*dq, clamped to the motor's torque. kp and kd are
     # changed at run time (the driver's per-command gains), as i2rt's command_joint_state(pos, vel, kp, kd) does on
@@ -468,6 +503,23 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
                           biasprm=[0, -2 * GRIPPER_KP, -2 * GRIPPER_KD] + [0] * 7, forcelimited=True,
                           forcerange=[-2 * GRIPPER_FORCE_LIMIT_N, 2 * GRIPPER_FORCE_LIMIT_N])
     return spec
+
+
+def _look_at(position, target, up_hint) -> list:
+    """MuJoCo `xyaxes` of a camera at `position` looking at `target` (as ORA's scene._look_at)."""
+    forward = np.asarray(target, float) - np.asarray(position, float)
+    forward /= np.linalg.norm(forward)
+    x_axis = np.cross(forward, np.asarray(up_hint, float))
+    if np.linalg.norm(x_axis) < 1e-6:
+        raise ValueError("camera up hint is parallel to its view")
+    x_axis /= np.linalg.norm(x_axis)
+    y_axis = np.cross(x_axis, forward)              # MuJoCo camera +y is image up
+    return [*x_axis.tolist(), *y_axis.tolist()]
+
+
+def camera_size(cfg: SceneConfig, name: str) -> tuple:
+    """A camera's image size (width, height): a fixed camera's own, else the scene's."""
+    return tuple(FIXED_CAMERAS[name]["size_px"]) if name in FIXED_CAMERAS else (cfg.camera_width, cfg.camera_height)
 
 
 def _add_cloth(spec: mujoco.MjSpec, c: Cloth) -> None:
@@ -553,13 +605,15 @@ def _facet_points() -> dict:
 
 
 GEOM_TYPES = {"box": mujoco.mjtGeom.mjGEOM_BOX, "cylinder": mujoco.mjtGeom.mjGEOM_CYLINDER,
-              "sphere": mujoco.mjtGeom.mjGEOM_SPHERE, "capsule": mujoco.mjtGeom.mjGEOM_CAPSULE}
+              "sphere": mujoco.mjtGeom.mjGEOM_SPHERE, "capsule": mujoco.mjtGeom.mjGEOM_CAPSULE,
+              "mesh": mujoco.mjtGeom.mjGEOM_MESH}
 
 
 def object_parts(o: Obj) -> list:
     """An object's geoms: its main one (named <name>_geom, at the body origin) and then its parts."""
     main = Part(f"{o.name}_geom", o.shape, o.size, mass=o.mass, rgba=o.rgba, friction=o.friction, solref=o.solref,
-                solimp=o.solimp, priority=o.priority, condim=o.condim)
+                solimp=o.solimp, priority=o.priority, condim=o.condim, mesh=o.mesh, contype=o.contype,
+                conaffinity=o.conaffinity, group=o.group)
     return [main] + list(o.parts)
 
 
