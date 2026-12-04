@@ -8,7 +8,8 @@
 //           messages (the agent's messages without Pi's system message, as Pi's hook has them), requests (for each
 //           request, how many of them it is made from), first_request (the run's first request body: the
 //           extension's fixedBytes of it are the system prompt and tool definitions every request sends), usage
-//           ("recorded" or "scaled"), retention (scaled: [prune_after, keep, keep_monitor] of the run's pi_context.js)}.
+//           ("recorded" or "scaled"), retention (scaled: [prune_after, keep, keep_monitor] of the run's
+//           pi_context.js)}.
 //
 // The engine reads each reply's usage: the input tokens the Provider counted for the request that produced it. For a
 // run made with --context vnext those are its own requests' counts ("recorded"). A run made with pi_context.js counted

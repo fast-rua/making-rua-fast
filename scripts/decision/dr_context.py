@@ -89,7 +89,8 @@ def requests(run: str, setting: str) -> list:
             same, kept = 0, None
             unc_bytes, unc_tokens = len(raw), est
         else:
-            same = next((n for n, (x, y) in enumerate(zip(previous, hashes)) if x != y), min(len(previous), len(hashes)))
+            same = next((n for n, (x, y) in enumerate(zip(previous, hashes)) if x != y),
+                        min(len(previous), len(hashes)))
             kept = same == len(previous)
             unc_bytes = sum(w[0] for w in weights[same:])
             unc_tokens = math.ceil(sum(w[1] for w in weights[same:])) + sum(w[2] for w in weights[same:])
@@ -98,7 +99,8 @@ def requests(run: str, setting: str) -> list:
         ev = ctx.get("event")
         change = ({"prune": {k_: info["prune"][k_] for k_ in ("images", "removed", "newly_removed")}}
                   if info.get("prune") else
-                  {"event": {"kind": ev["kind"], "aged": len(ev.get("aged") or []), "folded": len(ev.get("folded") or []),
+                  {"event": {"kind": ev["kind"], "aged": len(ev.get("aged") or []),
+                             "folded": len(ev.get("folded") or []),
                              "exchanges": f"{min(ev['aged'])}-{max(ev['aged'])}" if ev.get("aged") else None}}
                   if ev else {})
         rec = recs[k] if k < len(recs) else {}

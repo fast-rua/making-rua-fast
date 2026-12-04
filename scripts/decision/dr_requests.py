@@ -24,9 +24,11 @@ place: ORA's Context vNext, which ages older exchanges. Its requests are rebuilt
 Node over the session (scripts/decision/dr_vnext.js, ORA's files from the pinned checkout, checked as for the
 sandbox: scripts/context_vnext.py), with the run's own usage. Either setting can rebuild either run (rebuild's
 `context`): a run rebuilt in the other setting is what that setting would have sent at the same session, the replies
-being the run's; vnext then reads each reply's input tokens scaled to its own request (dr_vnext.js "scaled"). verify() compares every rebuilt request with the proxy's log: message count,
-image count, bytes, and the proxy's message-prefix count (same_messages: how many leading messages equal the previous
-request's, by hash). Standard library only.
+being the run's; vnext then reads each reply's input tokens scaled to its own request (dr_vnext.js "scaled").
+
+verify() compares every rebuilt request with the proxy's log: message count, image count, bytes, and the proxy's
+message-prefix count (same_messages: how many leading messages equal the previous request's, by hash). Standard
+library only (and Node for vnext).
 """
 from __future__ import annotations
 

@@ -9,7 +9,6 @@ tenth of the request saved at least; a 1,048,576-token window). The mock counts 
 text (as a long system prompt would), so that the aging threshold is crossed within a short session. Skipped where
 node, Pi's node_modules or the pinned ORA checkout ($ORA_PIN) are missing.
 """
-import base64
 import glob
 import hashlib
 import importlib.util
@@ -96,8 +95,8 @@ registerHooks({{ load(url, context, next) {{ seen.add(url); return next(url, con
 const {{ loadOra }} = await import({json.dumps(os.path.join(ROOT, "scripts", "agent", "pi_context_vnext.js"))});
 const ora = loadOra(process.argv[2]);
 const root = new URL(`file://${{process.argv[2]}}/`).href;
-console.log(JSON.stringify({{ files: [...seen].filter((u) => u.startsWith(root)).map((u) => u.slice(root.length)).sort(),
-  exports: Object.keys(ora).sort() }}));
+const files = [...seen].filter((u) => u.startsWith(root)).map((u) => u.slice(root.length)).sort();
+console.log(JSON.stringify({{ files, exports: Object.keys(ora).sort() }}));
 """)
     ts = sorted(rel for rel in CV.ORA_FILES if rel.endswith(".ts"))
     for root in (CV.root(), CV.assemble(str(tmp_path / "only"))):
@@ -396,7 +395,8 @@ def _as_run(tmp_path, e, first) -> str:
         previous = []
         for req in e.llm.requests:
             hashes = R.message_hashes(req)
-            same = next((n for n, (x, y) in enumerate(zip(previous, hashes)) if x != y), min(len(previous), len(hashes)))
+            same = next((n for n, (x, y) in enumerate(zip(previous, hashes)) if x != y),
+                        min(len(previous), len(hashes)))
             previous = hashes
             f.write(json.dumps({"path": "/v1/chat/completions", "req_bytes": len(R.body_bytes(req)),
                                 "messages": len(req["messages"]), "images": R.image_count(req),

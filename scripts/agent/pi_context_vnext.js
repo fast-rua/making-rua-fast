@@ -253,12 +253,14 @@ export class VNextContext {
       setting: "vnext", profile: this.config.profile, boundary: record.boundary, exchanges: record.exchanges,
       epoch: state.epoch,
       event: ev === null ? null : { kind: ev.kind, trigger: ev.trigger, aged: ev.trimmed, folded: ev.retired,
-        measured_before: ev.measured_before, measured_after: ev.measured_after, ...(ev.steps.length ? { steps: ev.steps } : {}) },
+        measured_before: ev.measured_before, measured_after: ev.measured_after,
+        ...(ev.steps.length ? { steps: ev.steps } : {}) },
       older: state.older.size, aged_through: state.agedThrough, receipts: state.receipts.size,
       changed: rendered.filter((m, k) => current.out[k].origin === null || m !== msgs[current.out[k].origin]).length,
       bytes_before: sum(msgs), bytes_after: sum(rendered), measured_bytes: record.measured_bytes,
       fixed_bytes: this.fixedBytes, estimated_tokens: record.estimated_tokens,
-      ...(record.provider_tokens === undefined ? {} : { provider_tokens: record.provider_tokens, tokens: record.tokens }),
+      ...(record.provider_tokens === undefined ? {}
+        : { provider_tokens: record.provider_tokens, tokens: record.tokens }),
       prefix: { previous: prev === null ? null : prev.length, same, kept: prev === null ? null : same === prev.length },
       ms: Math.round((performance.now() - t0) * 10) / 10,
     };
