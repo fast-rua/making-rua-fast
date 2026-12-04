@@ -46,14 +46,19 @@ def test_without_planner_agents_md_is_byte_identical_to_before(case):
     assert hashlib.sha256(found).hexdigest() == GOLDEN["cases"][case]["sha256"]
 
 
-def test_with_planner_agents_md_adds_planner_md_after_the_manual():
+def test_with_planner_agents_md_names_planner_md_after_the_manual():
+    """--planner: AGENTS.md names the planner's manual and examples (read on demand) after the robot manual, and the
+    sockets line names the planner's socket; docs/PLANNER.md itself is not copied in (no agent used the planner in 9
+    episodes, so its whole manual is not worth every request's prefix)."""
     argv = GOLDEN["cases"]["pi-stack_bowls-s0-staggered"]["argv"]
     off, on = _print(argv).decode(), _print(argv + ["--planner"]).decode()
     planner_md = open(os.path.join(ROOT, "docs", "PLANNER.md")).read().strip()
-    assert on.rstrip("\n").endswith(planner_md) and planner_md not in off  # (print adds a newline)
+    assert planner_md not in on and planner_md.splitlines()[2] not in on
+    pointer = on[on.index("# Motion planner"):].rstrip("\n")
+    assert "docs/PLANNER.md" in pointer and "planner/examples/" in pointer and "# Motion planner" not in off
     assert "and the planner's (`planner.connect()`" in on
-    assert on.index("# Robot manual") < on.index(planner_md.splitlines()[0])
-    head = on[:on.index(planner_md)]
+    assert on.index("# Robot manual") < on.index("# Motion planner")
+    head = on[:on.index("# Motion planner")]
     assert head.replace(" and the planner's (`planner.connect()`, docs/PLANNER.md).", ".").rstrip("\n") == \
         off.rstrip("\n")                                 # nothing else changed
 

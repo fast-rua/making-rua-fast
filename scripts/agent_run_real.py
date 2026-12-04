@@ -219,7 +219,16 @@ REAL_WORLD = (
     "stop or park\n  the arms at any time.")
 REAL_CELL = os.path.join(ROOT, "docs", "REAL_CELL.md")    # the cell's description, copied before the manual
 PLAYBOOK = os.path.join(ROOT, "docs", "AGENT_PLAYBOOK.md")
-PLANNER_MD = os.path.join(ROOT, "docs", "PLANNER.md")      # --planner: after the manual in AGENTS.md
+PLANNER_MD = os.path.join(ROOT, "docs", "PLANNER.md")      # --planner: named in AGENTS.md, read on demand
+PLANNER_POINTER = ("# Motion planner\n\n`import planner` reaches a cuRobo V2 motion planner (collision-free paths "
+                   "through a voxel world built from depth). Its manual is `{code}/docs/PLANNER.md` and its "
+                   "examples are in `{code}/planner/examples/`; read them when a plain `r.move` is not enough.")
+DISCIPLINE_MD = os.path.join(ROOT, "docs", "agent", "DISCIPLINE.md")  # --pi-discipline: before AGENTS.md's task
+# --pipelined: the manual's action example starts its action as the queue does (the sections above say to queue)
+MANUAL_START_EXAMPLE = ("kernel.start(grasp)               # returns at once; next call: kernel.action().stop(), "
+                        "or .wait(): its output is the look")
+MANUAL_QUEUE_EXAMPLE = ("kernel.queue(grasp)               # returns at once; it starts now, or as the running "
+                        "action ends; its report is pushed to you")
 PLANNER_CODE = ["planner", "docs/PLANNER.md"]             # --planner: bound read-only beside the robot client
 PLANNER_SOCK = "planner.sock"                             # --planner: in the sandbox's socket directory
 VISION_MD = os.path.join(ROOT, "docs", "VISION.md")      # --vision: the vision manual, copied after the robot manual
@@ -677,7 +686,7 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
-              planner: bool = False, vision: bool = False) -> str:
+              planner: bool = False, vision: bool = False, discipline: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -714,6 +723,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     facts = TIME_FACTS.replace("%%ACTIONS%%", ACTIONS_STAGGER if staggered else ACTIONS_PUSH if push else ACTIONS_WAIT)
     if staggered:                                        # the sections before it say how an action starts
         facts = facts.replace("`kernel.start(fn)` (below)", "`kernel.queue(fn)` (below)")
+        assert text.count(MANUAL_START_EXAMPLE) == 1, MANUAL_START_EXAMPLE
+        text = text.replace(MANUAL_START_EXAMPLE, MANUAL_QUEUE_EXAMPLE)
     guide = open(PLAYBOOK).read().strip() + "\n\n" if playbook else ""
     if guide and pi:                                     # the playbook's one Codex-only phrase (its shell's timeout)
         codex_only = "(60 s; `yield_time_ms: 60000` in Codex)"
@@ -760,7 +771,9 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
         assert old is not None, sockets
         text = text.replace(old, old[:-1] + (", " if old.endswith("vision socket.") else " ") +
                             "and the planner's (`planner.connect()`, docs/PLANNER.md).")
-        text = text.rstrip("\n") + "\n\n" + open(PLANNER_MD).read().strip() + "\n"
+        text = text.rstrip("\n") + "\n\n" + PLANNER_POINTER.format(code=ar.CODE) + "\n"
+    if discipline:                                       # Pi: the general discipline, before everything else
+        text = open(DISCIPLINE_MD).read() + text
     return text
 
 
@@ -1664,6 +1677,9 @@ def main():
                          "result (scripts/agent/pi_views.js), instead of a read call each; AGENTS.md says so")
     ap.add_argument("--attach-views-max", type=int, default=4, metavar="N",
                     help="--attach-views: at most N images per result (the rest stay as paths; default %(default)s)")
+    ap.add_argument("--pi-discipline", action="store_true",
+                    help="--agent pi: docs/agent/DISCIPLINE.md (a general way of working, no task knowledge) before "
+                         "AGENTS.md's task; its SHA-256 is in meta.json")
     ap.add_argument("--planner", action="store_true",
                     help="ORA's cuRobo V2 planner service for the agent (scripts/planner_service.py, docs/PLANNER.md): "
                          "started outside the sandbox, reached through one socket, every call logged in "
@@ -1738,7 +1754,8 @@ def main():
     if a.print:
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                        playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision))
+                        playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision,
+                              discipline=pi and a.pi_discipline))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1998,9 +2015,12 @@ def main():
         with open(os.path.join(ws, "AGENTS.md"), "w") as f:
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                              playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision))
+                              playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision,
+                              discipline=pi and a.pi_discipline))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
-                             "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md"))}
+                             "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md")),
+                             "discipline": ({"file": os.path.relpath(DISCIPLINE_MD, ROOT), "sha256": hashlib.sha256(
+                                 open(DISCIPLINE_MD, "rb").read()).hexdigest()} if pi and a.pi_discipline else None)}
         for gd in (None, history):
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
             ar.git(ws, "add", "AGENTS.md", git_dir=gd)

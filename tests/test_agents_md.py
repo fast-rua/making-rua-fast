@@ -56,6 +56,24 @@ def test_agents_md_with_vision_adds_its_slots_and_manual_only(name):
     assert "Codex" not in seen or "pi" not in name
 
 
+def test_discipline_is_the_file_before_the_text_and_nothing_else():
+    """--pi-discipline: docs/agent/DISCIPLINE.md, byte for byte, before AGENTS.md as it is without it; it names no
+    task, object or robot API (a general way of working)."""
+    plain, seen = render("sim-realtime-pi-pipelined"), render("sim-realtime-pi-pipelined", discipline=True)
+    text = open(os.path.join(ROOT, "docs", "agent", "DISCIPLINE.md"), encoding="utf-8").read()
+    assert seen == text + plain
+    for word in ("bowl", "kernel", "gripper", "r.move", "vision", "queue", "stack"):
+        assert word not in text.lower(), word
+
+
+def test_pipelined_manual_example_queues_and_the_others_start():
+    """The manual's action example: kernel.queue under --pipelined (what the sections above it say), kernel.start
+    otherwise, as upstream wrote it."""
+    assert arr.MANUAL_QUEUE_EXAMPLE in render("sim-realtime-pi-pipelined")
+    assert arr.MANUAL_START_EXAMPLE not in render("sim-realtime-pi-pipelined")
+    assert arr.MANUAL_START_EXAMPLE in render("sim-realtime-pi")
+
+
 if __name__ == "__main__":
     if sys.argv[1:] != ["--write"]:
         raise SystemExit(__doc__)
