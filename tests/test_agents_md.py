@@ -41,6 +41,21 @@ def test_agents_md_without_vision_is_as_it_was(name):
     assert render(name) == want
 
 
+@pytest.mark.parametrize("name", ["sim-realtime-pi-pipelined", "real-codex"])
+def test_agents_md_with_vision_adds_its_slots_and_manual_only(name):
+    """--vision: the template's vision lines (the Python can import vision, the vision bullet, the vision socket,
+    vision/ in the code to read) and docs/VISION.md after the robot manual; the rest as without it."""
+    plain, seen = render(name), render(name, vision=True)
+    manual = open(os.path.join(ROOT, "docs", "VISION.md"), encoding="utf-8").read().strip()
+    assert seen.endswith(manual + "\n") and manual not in plain
+    head = seen[:seen.index("# Vision manual")].rstrip("\n")
+    assert "`import robot` and `import vision`" in head and "$VISION_ADDR" in head
+    assert "and the vision socket." in head and "`robotd/core/` and\n  `vision/`" in head
+    assert "VISION.md" not in plain and "import vision" not in plain
+    assert head[head.index("# Robot manual"):] == plain[plain.index("# Robot manual"):].rstrip("\n")
+    assert "Codex" not in seen or "pi" not in name
+
+
 if __name__ == "__main__":
     if sys.argv[1:] != ["--write"]:
         raise SystemExit(__doc__)

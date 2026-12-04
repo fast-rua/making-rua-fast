@@ -591,6 +591,8 @@ def reported(run: str, meta: dict | None = None, responses: list | None = None) 
             "model": model,
             "pushes": push_stats(run, meta),
             "cut": {"cut": cut is not None, "by": cut, "end_reason": meta.get("end_reason")},
+            # --vision: the launcher's count of the vision calls (RUN/vision/calls.jsonl), None without vision
+            "vision": (meta.get("vision") or {}).get("calls"),
             "verdict": (verdict or {}).get("verdict") if verdict and "verdict" in verdict else
             (verdict or {}).get("check"),
             "verdict_json": verdict}
@@ -613,6 +615,9 @@ def reported_line(r: dict) -> str:
             f"{m['calls']} model calls ({m['source']}), TTFT median {_f(m['ttft_s']['median'], 2)} s p90 "
             f"{_f(m['ttft_s']['p90'], 2)} s ({m['ttft_s']['source']}), total median {_f(m['total_s']['median'], 2)} s "
             f"p90 {_f(m['total_s']['p90'], 2)} s"
+            + ("; vision: " + ", ".join(f"{k} {b['calls']} ({b['failed']} failed, {b['from_actions']} in actions, "
+                                         f"median {_f(b['dur_ms']['median'], 0)} ms)"
+                                         for k, b in r["vision"]["by"].items()) if r.get("vision") else "")
             + (f"; CUT by {r['cut']['by']}" if r["cut"]["cut"] else ""))
 
 

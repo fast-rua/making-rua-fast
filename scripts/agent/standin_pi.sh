@@ -63,6 +63,29 @@ for path in socks + ['$CONTROL']:
             print(path, op, 'not robotd:', e)
 EOF"
 run "touch /opt/robot-api/x 2>&1 | head -1; touch /opt/harness/x 2>&1 | head -1; touch /pi-home/agent/models.json 2>&1 | head -1; touch /workspace/ok && echo 'workspace writable'; touch /tmp/ok && echo '/tmp writable'"
+# --vision: the vision socket answers (hello only: no model request), and the services' ports behind it do not
+if [ -n "$VISION_ADDR" ]; then
+  run "echo \"VISION_ADDR=\$VISION_ADDR\"; ls -l /run/robot-api; python - <<'EOF'
+import socket, vision
+h = vision.connect().hello()
+print('vision hello | bound', h.get('bound'), '| functions', h.get('functions'), '| services', sorted(h.get('services') or {}))
+for port in (8314, 8315, 8100):
+    s = socket.socket()
+    s.settimeout(3)
+    try:
+        s.connect(('127.0.0.1', port))
+        print('127.0.0.1:%d REACHABLE' % port)
+    except OSError as e:
+        print('127.0.0.1:%d unreachable: %s' % (port, e))
+    finally:
+        s.close()
+try:
+    import ora
+    print('ora IMPORTABLE from', ora.__file__)
+except ImportError as e:
+    print('ora not importable:', e)
+EOF"
+fi
 # the robot, through the socket bound in: state and one frame. NO COMMANDS.
 run "python - <<'EOF'
 import numpy as np, robot
