@@ -288,6 +288,27 @@ def test_the_proxys_interpreter_has_no_default(tmp_path):
     assert arr.vision_python(sys.executable) == os.path.abspath(sys.executable)
 
 
+def test_the_vision_standins_verdict_reads_the_log_and_its_result(tmp_path):
+    import agent_run_real as arr
+    (tmp_path / "vision").mkdir()
+    (tmp_path / "pi").mkdir()
+    rows = [{"op": "hello", "ok": True, "thread": "MainThread"},
+            {"op": "ground", "ok": True, "thread": "Thread-1 (handle)", "dur_ms": 120.0},
+            {"op": "segment", "ok": True, "thread": "Thread-1 (handle)", "dur_ms": 200.0},
+            {"op": "grasps", "ok": True, "thread": "action-vision_grasp", "dur_ms": 900.0}]
+    (tmp_path / "vision" / "calls.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    msg = {"type": "item.completed", "item": {"type": "agent_message", "text": "vision stand-in: " + json.dumps(
+        {"reached": True, "grasps": [{"arm": "left", "n": 9}]})}}
+    (tmp_path / "pi" / "events.jsonl").write_text(json.dumps(msg) + "\n")
+    v = arr.vision_standin_verdict(str(tmp_path))
+    assert v["passed"] and v["checks"] == {"ground": 1, "segment": 1, "grasps": 1, "grasps_from_an_action": 1,
+                                           "reached": True}
+    assert v["result"]["grasps"][0]["n"] == 9 and v["dur_ms"]["grasps"] == [900.0]
+    rows[3]["thread"] = "Thread-1 (handle)"                # grasps not from an action: not passed
+    (tmp_path / "vision" / "calls.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert not arr.vision_standin_verdict(str(tmp_path))["passed"]
+
+
 def test_no_process_at_the_address_is_unavailable(tmp_path):
     with pytest.raises(vision.VisionError) as e:
         vision.connect(f"unix:{tmp_path}/none.sock")
