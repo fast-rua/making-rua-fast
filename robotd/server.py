@@ -773,6 +773,14 @@ def serve(driver: Driver, addr: str, ready_file: str | None = None, control_addr
             ctl.close()
 
 
+def cap_grip_force(desc: dict, newtons: float) -> None:
+    """--grip-force-max: each finger joint's effort limit (the most a grip pushes, per pad) at most `newtons`."""
+    if not newtons > 0:
+        raise ValueError("--grip-force-max must be positive")
+    for joint in desc["finger_joint"].values():
+        desc["effort_limit"][joint] = min(float(desc["effort_limit"][joint]), float(newtons))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sim", choices=["yam"], help="simulated robot")
@@ -809,6 +817,10 @@ def main():
                     "thread, as the real robot does (perception and thinking then cost robot time)")
     ap.add_argument("--monitor", action="store_true",
                     help="real robot: keep the motors off; read joints, temperatures and cameras only")
+    ap.add_argument("--grip-force-max", type=float, default=None, metavar="N",
+                    help="cap each pad's grip force at N newtons (default: the description's, 50 N): a gripper "
+                         "command's force= above it is held to it, a grip without force= uses it, and the overload "
+                         "guard scales with it. For printed fingertips, e.g. 10")
     ap.add_argument("--cameras", default=None, metavar="ADDR",
                     help="the cameras are served by camerad at ADDR (python -m robotd.camerad); robotd opens or renders "
                          "none and clients fetch frames from ADDR, so camera work never competes with the control loop "
@@ -850,6 +862,9 @@ def main():
     from robotd.robots.yam_station.model_files import with_model_files
     from robotd.core.controller import parse_fence
     desc = with_model_files(description(scale), backend.kinematics_model())
+    if args.grip_force_max is not None:
+        cap_grip_force(desc, args.grip_force_max)
+        print(f"robotd: grip force at most {args.grip_force_max:g} N per pad", flush=True)
     desc["fence"] = parse_fence(args.fence) if args.fence else parse_fence(getattr(getattr(backend, "cfg", None),
                                                                                     "fence", None))
     if desc["fence"]:
