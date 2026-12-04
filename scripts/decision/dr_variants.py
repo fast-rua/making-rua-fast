@@ -78,7 +78,7 @@ def _flags(argv: list) -> argparse.Namespace:
     for flag in ("--advice", "--exec", "--no-guidance", "--no-time-facts", "--no-events", "--no-push", "--playbook"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--staggered", "--pipelined", action="store_true")
-    for flag in ("--attach-views", "--planner", "--vision"):          # model-visible since 3a, 3b, 3e
+    for flag in ("--attach-views", "--planner", "--vision", "--pi-discipline"):   # model-visible since 3a, 3b, 3e
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--attach-views-max", type=int, default=4)
     return ap.parse_known_args(argv[1:])[0]
@@ -104,7 +104,8 @@ def agents_md_params(run: str) -> dict:
             # agents_md's later parameters, passed only when the run used them, so runs made before they existed
             # render at their own commit as they did
             **({"attach_views": a.attach_views_max} if a.attach_views else {}),
-            **({"planner": True} if a.planner else {}), **({"vision": True} if a.vision else {})}
+            **({"planner": True} if a.planner else {}), **({"vision": True} if a.vision else {}),
+            **({"discipline": True} if a.pi_discipline and a.agent == "pi" else {})}
 
 
 def tree(commit: str) -> str:

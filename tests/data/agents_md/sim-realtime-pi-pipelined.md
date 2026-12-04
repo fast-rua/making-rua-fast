@@ -184,6 +184,8 @@ and your measurements win.
 | Arms | `left`, `right`: 6 revolute joints each (`left_joint1..6`). Bases at world (0, +0.305, 0) and (0, -0.305, 0). Reach about 0.6 m from the base. Joint limits are in `r.description["files"]["urdf"]` (see Using libraries). |
 | Gripper | Linear, two fingers. Opening 0–0.094 m between the pads. `r.gripper(arm, width, force=N)`: N is each pad's squeeze (at most 50 N, the default). A grasp that stops on an object ends with reason `stalled`, and `Result.width` is what it holds. Each fingertip's face is 12 mm wide at its end and 25 mm wide 15 mm up, with a window in its middle above that. |
 | Tool point (TCP) | The centre between the fingertip pads (site `tcp_left`/`tcp_right`). With the jaws closed the pads meet there. Poses you command are TCP poses unless you pass `tcp=` (a 4x4 offset from the TCP, e.g. to a tool tip). |
+| Gripper frame | In a TCP pose (the 4x4 you command) local +z points from the wrist out to the fingertips and the jaws close along local ±y; local x runs across a finger. The wrist flange is 0.145 m behind the TCP along -z. |
+| Finger envelope | The fingertips end 2 mm past the TCP along +z. Each finger is 12 mm thick outside the gap at its tip and 15 mm toward its root, so along local y the gripper spans the opening plus about 30 mm. Across (local x) a finger is 12 mm wide at its tip, 25 mm 13 mm back and about 60 mm 50-57 mm back; its root block, 58-70 mm back, is 68 mm wide. |
 | Cameras | `top` (overhead, looking down at the table), `front` (high over the arms' bases, looking forward and down at the table: an oblique view), `left_wrist`, `right_wrist` (D405 RGB-D cameras that move with their grippers). Colour and depth, 640 x 480 (`front` 848 x 480 in the simulated cell): see Cameras and point clouds below. |
 | World frame | Origin on the table top midway between the bases; +x forward (away from the bases), +z up. The table top is z = 0. |
 | Reachability | Jaws straight down (`rpy=[pi, 0, pi]`) reach the whole table area x 0.2–0.5 m in front of a base when the TCP is at most ~0.10 m above the table; higher than that, tilt the jaws about 20° toward +x. An unreachable goal raises `InvalidCommand` with the IK miss distance. When some axes do not matter, leave them to the driver with `free=` (below) instead of trying poses one by one, and when they do, check the candidates together with `r.reachable` rather than moving to one and reading the refusal. `r.ik`, `r.reachable` and `r.move(..., dry_run=True)` ask without moving. |
@@ -423,7 +425,7 @@ and `kernel.actions()` lists them.
 def grasp(r):
     r.gripper("left", .07); r.move(A, ee="left", duration=3); r.move(G, ee="left", line=True, duration=3)
     r.gripper("left", w - 0.003, speed=0.02, force=30); r.move(L, ee="left", line=True, duration=3)   # w: its width
-kernel.start(grasp)               # returns at once; next call: kernel.action().stop(), or .wait(): its output is the look
+kernel.queue(grasp)               # returns at once; it starts now, or as the running action ends; its report is pushed to you
 ```
 
 **Pushed action reports (in an episode).** When the harness sets `ROBOT_KERNEL_EVENTS` (a directory), the action makes
