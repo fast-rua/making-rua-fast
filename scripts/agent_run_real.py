@@ -235,12 +235,9 @@ def VISION_AGENTS_MD(sim: str | None) -> list:
         (f"Its manual is `{code}/docs/VISION.md`.", f"Its manual, `{code}/docs/VISION.md`, is copied at the end of this\n"
          "  file."),
         ("(`MANUAL.md` is the robot manual, copied below; `VISION.md` the vision\n  manual)",
-         ("(`MANUAL.md` is the robot manual and `VISION.md` the vision manual; both are copied below).\n" if sim else
+         ("(`MANUAL.md` is the robot manual and `VISION.md` the vision manual; both are copied below)" if sim else
           "(`REAL_CELL.md` describes this cell, `MANUAL.md` the robot and `VISION.md` the vision tools; all three are\n"
-          "  copied below).\n") +
-         f"- **Before you start,** read all of the code in `{code}`, every file in `robot/`, `robotd/core/` and\n"
-         "  `vision/`: the descriptions below summarise it, and the code says exactly what each call does and what it\n"
-         "  gives back"),
+          "  copied below)")),
         ("your programs can connect only to the robot socket and the vision socket.",
          "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
          "`r.cameras()`) and the vision socket."),
@@ -551,8 +548,8 @@ checks on a motion costs as much as one that acts. So look while the arms move, 
   the call draws your plan picture, which comes back with the call.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.start(grasp)
   review('left', [A, G])          # your plan picture (a helper of yours, or viz), drawn while the arm starts
   ```
@@ -592,8 +589,8 @@ one's start are one moment, with no step of yours in between. You work the whole
   last one queued before it ends. `kernel.queue([f, g])` queues several in order. At most three wait.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.queue(grasp)
   ```
 - **Messages come to you without a step of yours.** Each is the state of things now; it reaches your running turn at
@@ -646,8 +643,8 @@ instead:
   the call draws your plan picture, which comes back with the call.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.start(grasp)
   review('left', [A, G])          # your plan picture (a helper of yours, or viz), drawn while the arm starts
   ```
@@ -736,10 +733,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
              "- **No GPU.**"),
             *(VISION_AGENTS_MD(sim) if vision else (
                 ("(`MANUAL.md` is the robot manual, copied below)",
-                 ("(`MANUAL.md` is the robot manual, copied below).\n" if sim else
-                  "(`REAL_CELL.md` describes this cell and `MANUAL.md` the robot; both are copied below).\n") +
-                 "- **Before you start,** read all of the code in `/opt/robot-api`, every file in `robot/` and `robotd/core/`:\n"
-                 "  the descriptions below summarise it, and the code says exactly what each call does and what it gives back"),
+                 ("(`MANUAL.md` is the robot manual, copied below)" if sim else
+                  "(`REAL_CELL.md` describes this cell and `MANUAL.md` the robot; both are copied below)")),
                 ("your programs can connect only to the robot socket.",
                  "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
                  "`r.cameras()`)."),))):

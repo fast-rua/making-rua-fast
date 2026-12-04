@@ -21,8 +21,6 @@ Pick up the red cube on the table and lift it so that its bottom is at least 6 c
 - **The robot:** `import robot; r = robot.connect()` connects through `$ROBOT_ADDR` (`unix:/run/robot-api/robot.sock`). Every file
   `r.description` names (URDFs, the MJCF and their meshes) is readable.
 - **Code:** `/opt/robot-api`, read-only: `robot/` (the robot client), `robotd/core/` (the driver's control core) and `docs/` (`MANUAL.md` is the robot manual, copied below).
-- **Before you start,** read all of the code in `/opt/robot-api`, every file in `robot/` and `robotd/core/`:
-  the descriptions below summarise it, and the code says exactly what each call does and what it gives back.
 - **Time:** 0.5 hours of wall-clock time from the start of the episode (2026-12-03 00:00:00 UTC); `date` gives the time. At the
   limit the episode ends wherever things are.
 - **Ending:** call `r.finish(summary)` when you are done, then stop. The episode ends when you stop or at the time
@@ -91,8 +89,8 @@ instead:
   the call draws your plan picture, which comes back with the call.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.start(grasp)
   review('left', [A, G])          # your plan picture (a helper of yours, or viz), drawn while the arm starts
   ```
@@ -404,8 +402,8 @@ and `kernel.actions()` lists them.
 
 ```python
 def grasp(r):
-    r.gripper("left", .07); r.move(A, ee="left", duration=3); r.move(G, ee="left", line=True, duration=3)
-    r.gripper("left", w - 0.003, speed=0.02, force=30); r.move(L, ee="left", line=True, duration=3)   # w: its width
+    r.gripper("left", .07); r.move(A, ee="left"); r.move(G, ee="left", line=True)
+    r.gripper("left", w - 0.003, speed=0.02, force=30); r.move(L, ee="left", line=True)   # w: its width
 kernel.start(grasp)               # returns at once; next call: kernel.action().stop(), or .wait(): its output is the look
 ```
 
@@ -439,7 +437,7 @@ prints `[push N] ...` into the output instead.
 
 ```python
 def descend(r):
-    h = r.move(G, ee="left", line=True, duration=4, wait=False)
+    h = r.move(G, ee="left", line=True, wait=False)
     while not h.done:
         if r.state().ee["left"].T[2, 3] < rim_z + 0.05:
             kernel.push("5 cm above the rim", cameras=True)   # the arm keeps moving
@@ -495,7 +493,7 @@ nothing or (simulation) contact changes (`lines="all"`: every tick; `"none"`: ne
 from robot import watch, when
 with watch.watch(r, every=0.25, check=lambda st, fr: "closed on nothing" if st.grippers["left"]["width"] < 0.004
                  else None):
-    r.move(T_lift, ee="left", duration=3.0, until=when.signal("watch") > 0)
+    r.move(T_lift, ee="left", until=when.signal("watch") > 0)
 ```
 
 ## Using libraries

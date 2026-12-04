@@ -66,7 +66,7 @@ def test_agents_md_with_vision_adds_its_slots_and_manual_only(name):
     assert seen.endswith(manual + "\n") and manual not in plain
     head = seen[:seen.index("# Vision manual")].rstrip("\n")
     assert "`import robot` and `import vision`" in head and "$VISION_ADDR" in head
-    assert "and the vision socket." in head and "`robotd/core/` and\n  `vision/`" in head
+    assert "and the vision socket." in head and "`vision/` (the vision client)" in head
     assert "VISION.md" not in plain and "import vision" not in plain
     assert head[head.index("# Robot manual"):] == plain[plain.index("# Robot manual"):].rstrip("\n")
     assert "Codex" not in seen or "pi" not in name
