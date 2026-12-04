@@ -1,6 +1,6 @@
 {
  "commit": "dc5e78b",
- "note": "AGENTS.md as scripts/agent_run_real.py --print agents-md printed it before --planner existed",
+ "note": "AGENTS.md as scripts/agent_run_real.py --print agents-md prints it (tests/test_agents_md.py)",
  "cases": {
   "pi-stack_bowls-s0-staggered": {
    "argv": [

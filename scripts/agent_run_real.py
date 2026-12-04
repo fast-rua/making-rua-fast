@@ -75,18 +75,8 @@ rpc.jsonl (the RPC stream both ways), driver.jsonl (each message's hand-over, ea
 meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
 prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
-scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command). --agent planner-standin --planner runs
-scripts/agent/standin_planner.py there instead: the planner's examples, a planned move and example 05 through the
-kernel and the planner's socket, no model (tests/test_planner_live.py).
+scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command).
 
---planner (Phase 3b, off by default) serves ORA's cuRobo V2 planner to the agent (scripts/planner_service.py): ORA's
-own `ora planner serve`, from the ORA checkout $ORA_PLANNER under $CUROBO_V2_PYTHON, started and warmed before the
-agent's clock starts, on this station's URDF and base poses; the sandbox reaches it only through
-/run/robot-api/planner.sock ($CUROBO_BRIDGE_URL), every call logged in RUN/planner/calls.jsonl (service.json, the
-worker's log and the robot file beside it). The agent gets planner/ (this repository's adapters and examples, and
-ORA's curobo_client.py and open_timing with what it imports, bound file by file from $ORA_PLANNER after their sha256
-is checked: planner_service.ORA_FILES) and docs/PLANNER.md, read-only, and
-AGENTS.md gets PLANNER.md after the manual. meta.json's planner records the service and a summary of its calls.
 --vision gives the agent ORA's perception (`import vision`, docs/VISION.md): `vision.ground`, `vision.segment` and
 `vision.grasps`, plain functions on frames that return numpy. scripts/vision_proxy.py serves them on a unix socket in
 the sockets' directory (VISION_ADDR, mode 0600), outside the sandbox, under ORA's interpreter (--vision-python): ORA's
@@ -221,10 +211,6 @@ REAL_WORLD = (
     "stop or park\n  the arms at any time.")
 REAL_CELL = os.path.join(ROOT, "docs", "REAL_CELL.md")    # the cell's description, copied before the manual
 PLAYBOOK = os.path.join(ROOT, "docs", "AGENT_PLAYBOOK.md")
-PLANNER_MD = os.path.join(ROOT, "docs", "PLANNER.md")      # --planner: named in AGENTS.md, read on demand
-PLANNER_POINTER = ("# Motion planner\n\n`import planner` reaches a cuRobo V2 motion planner (collision-free paths "
-                   "through a voxel world built from depth). Its manual is `{code}/docs/PLANNER.md` and its "
-                   "examples are in `{code}/planner/examples/`; read them when a plain `r.move` is not enough.")
 CODEX_RULES_MD = os.path.join(ROOT, "docs", "agent", "CODEX_RULES.md")  # --pi-codex-rules: Codex 0.165's rules, verbatim
 DISCIPLINE_MD = os.path.join(ROOT, "docs", "agent", "DISCIPLINE.md")  # --pi-discipline: before AGENTS.md's task
 # --pipelined: the manual's action example starts its action as the queue does (the sections above say to queue)
@@ -232,8 +218,6 @@ MANUAL_START_EXAMPLE = ("kernel.start(grasp)               # returns at once; ne
                         "or .wait(): its output is the look")
 MANUAL_QUEUE_EXAMPLE = ("kernel.queue(grasp)               # returns at once; it starts now, or as the running "
                         "action ends; its report is pushed to you")
-PLANNER_CODE = ["planner", "docs/PLANNER.md"]             # --planner: bound read-only beside the robot client
-PLANNER_SOCK = "planner.sock"                             # --planner: in the sandbox's socket directory
 VISION_MD = os.path.join(ROOT, "docs", "VISION.md")      # --vision: the vision manual, copied after the robot manual
 VISION_CODE = ["vision", "docs/VISION.md"]               # --vision: bound into the sandbox with the robot client
 
@@ -689,7 +673,7 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
-              planner: bool = False, vision: bool = False, discipline: bool = False, codex_rules: bool = False) -> str:
+              vision: bool = False, discipline: bool = False, codex_rules: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -702,9 +686,6 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     limit's line (agent_run.py's PI_TIMEOUT_LINE), and PI_AGENTS_MD where the text names Codex or its tools.
     attach_views (pi, --attach-views): the images of a command's [views] line come with its result, at most this many
     (PI_ATTACH_VIEWS_MD); 0, the default: the text is as without it.
-
-    planner (--planner): the planner's socket in the sockets line and docs/PLANNER.md after the manual; without it the
-    text is as it was before --planner existed (tests/test_planner_launcher.py).
 
     vision (--vision): the template's vision spans kept, their lines fitted to this cell's (VISION_AGENTS_MD), and
     docs/VISION.md after the robot manual; without it AGENTS.md is as it was before vision existed
@@ -768,13 +749,6 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
             assert text.count(old) == 1, old
             text = text.replace(old, new.replace("{n}", str(attach_views)))
         assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
-    if planner:                                           # after vision's line, when both are on
-        sockets = "the robot's two sockets (the driver, and the cameras\n  behind `r.cameras()`)"
-        old = next((o for o in (sockets + " and the vision socket.", sockets + ".") if o in text), None)
-        assert old is not None, sockets
-        text = text.replace(old, old[:-1] + (", " if old.endswith("vision socket.") else " ") +
-                            "and the planner's (`planner.connect()`, docs/PLANNER.md).")
-        text = text.rstrip("\n") + "\n\n" + PLANNER_POINTER.format(code=ar.CODE) + "\n"
     if discipline:                                       # Pi: the general discipline, before everything else
         text = open(DISCIPLINE_MD).read() + text
     if codex_rules:                                      # Pi: Codex's general rules, before everything else
@@ -799,8 +773,7 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
-                 pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, planner: bool = False,
-                 vision: bool = False, planner_binds: list | None = None) -> list:
+                 pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, vision: bool = False) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
@@ -825,7 +798,7 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         i = a.index("--clearenv")
         binds = [x for n in PI_EXTENSIONS for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         if standin:
-            binds += [x for n in ("standin_pi.sh", "standin_vision.py", "standin_planner.py")
+            binds += [x for n in ("standin_pi.sh", "standin_vision.py")
                       for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         env = {"ORA_PI_TEMPERATURE": "" if PI_PROFILE["temperature"] is None else str(PI_PROFILE["temperature"]),
                "ORA_PI_PRUNE_AFTER": str(prune[0]),
@@ -857,9 +830,6 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
     if recordings:
         binds += ["--ro-bind", recordings, RECORDINGS]
         extra += ["--setenv", "ROBOT_RECORDING_DIR", RECORDINGS]
-    if planner:                                          # the planner service's socket (scripts/planner_service.py)
-        extra += ["--setenv", "CUROBO_BRIDGE_URL", f"unix:{ar.SOCKS}/{PLANNER_SOCK}"]
-        binds += list(planner_binds or [])               # ORA's files of the package, read-only from $ORA_PLANNER
     if events:
         extra += ["--setenv", "ROBOT_KERNEL_EVENTS", events]
         if staggered:
@@ -1590,16 +1560,13 @@ def main():
                     "least M m apart")
     ap.add_argument("--scene-arg", action="append", default=[], metavar="KEY=VALUE", help="--sim: a keyword for the scene")
     ap.add_argument("--tag", help="run directory name under " + ar.RUNS)
-    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "vision-standin", "planner-standin",
-                                        "prompt-input"],
+    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "vision-standin", "prompt-input"],
                     default="codex",
                     help="codex (the default); pi: Pi 1.3.0 in RPC mode (module docstring); standin: a script that "
                     "probes the sandbox and sends no robot command; pi-standin: the same in Pi's sandbox; "
                     "vision-standin (with --vision): scripts/agent/standin_vision.py in Pi's sandbox, which calls "
                     "vision.ground, segment and grasps (from a kernel.queue action) and moves one arm to a reachable "
-                    "pregrasp; planner-standin (with --planner and --sim): scripts/agent/standin_planner.py in Pi's "
-                    "sandbox, the planner's examples, a planned move and example 05 through the kernel, no model; "
-                    "prompt-input: Codex renders its model-visible input (no model call)")
+                    "pregrasp; prompt-input: Codex renders its model-visible input (no model call)")
     ap.add_argument("--temperature", default=None, metavar="T|server",
                     help="--agent pi: the sampling temperature sent with every request, in place of the profile's; "
                          "server: none is sent, so the server's default applies (as Codex's requests leave it)")
@@ -1694,10 +1661,6 @@ def main():
                     help="--agent pi: docs/agent/CODEX_RULES.md before AGENTS.md: Codex 0.165's own rules for working, "
                          "verbatim (Autonomy and persistence; three general rules; steering), its CLI and coding "
                          "rules left out; its SHA-256 is in meta.json")
-    ap.add_argument("--planner", action="store_true",
-                    help="ORA's cuRobo V2 planner service for the agent (scripts/planner_service.py, docs/PLANNER.md): "
-                         "started outside the sandbox, reached through one socket, every call logged in "
-                         "RUN/planner/calls.jsonl")
     ap.add_argument("--vision", action="store_true",
                     help="ORA's perception for the agent (`import vision`, docs/VISION.md): vision.ground, "
                          "vision.segment and vision.grasps, run by scripts/vision_proxy.py outside the sandbox with "
@@ -1734,11 +1697,9 @@ def main():
     else:
         task = real_yam.TASKS[a.task]
         instruction = a.instruction or task.instruction(towel)
-    pi = a.agent in ("pi", "pi-standin", "vision-standin", "planner-standin")
+    pi = a.agent in ("pi", "pi-standin", "vision-standin")
     if a.agent == "vision-standin" and not a.vision:
         ap.error("--agent vision-standin exercises vision: it needs --vision")
-    if a.agent == "planner-standin" and not (a.planner and a.sim):
-        ap.error("--agent planner-standin needs --planner and --sim")
     PI_PROFILE = PI_PROFILES[a.pi_profile]
     if a.temperature is not None:                       # --temperature: the profile's, replaced (None: not sent)
         PI_PROFILE = {**PI_PROFILE, "temperature": None if a.temperature == "server" else float(a.temperature)}
@@ -1770,7 +1731,7 @@ def main():
     if a.print:
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                        playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision,
+                        playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
                               discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
@@ -1789,12 +1750,6 @@ def main():
                  f"{ar.CODEX_PKG}/bin/codex login --device-auth")
     if not os.path.exists(BWRAP):
         ap.error(f"{BWRAP} is missing")
-    if a.planner:                                        # ORA's checkout and its files of the package, before anything
-        import planner_service
-        try:
-            planner_service.ora_files()
-        except (RuntimeError, OSError, subprocess.CalledProcessError) as e:
-            ap.error(f"--planner: {e}")
     report = None
     if a.vision:
         a.vision_python = vision_python(a.vision_python)
@@ -1804,14 +1759,11 @@ def main():
         if not os.path.exists(os.path.join(PI_MODULES, ar.PI_PACKAGE, "package.json")):
             ap.error(f"Pi is not installed at {PI_MODULES} (npm install --prefix {os.path.dirname(PI_MODULES)} "
                      f"{ar.PI_PACKAGE}@1.3.0, or set PI_MODULES)")
-        if a.agent == "planner-standin":                 # no model: a key of its own, which nothing ever sends
-            key = "planner-standin-" + secrets.token_urlsafe(24)
-        else:
-            key = model_key(a.key_file, a.key_name)
-            try:
-                models_reported = endpoint_models(a.endpoint, key)
-            except Exception as e:                       # noqa: BLE001
-                ap.error(f"the model endpoint {a.endpoint} does not answer: {e!r}")
+        key = model_key(a.key_file, a.key_name)
+        try:
+            models_reported = endpoint_models(a.endpoint, key)
+        except Exception as e:                           # noqa: BLE001
+            ap.error(f"the model endpoint {a.endpoint} does not answer: {e!r}")
 
     # ---- a simulated station (--sim): its robotd, started here
     sim_proc = sim_ctl = None
@@ -1845,15 +1797,13 @@ def main():
     for sub in ("sock", "egress", "host", "tmp"):
         os.makedirs(os.path.join(tmp, sub), mode=0o700)
     code = os.path.join(run, "sandbox", "robot-api")
-    for rel in (ar.AGENT_CODE + ["docs/REAL_CELL.md"] + (PLANNER_CODE if a.planner else [])
-                + (VISION_CODE if a.vision else [])):
+    for rel in ar.AGENT_CODE + ["docs/REAL_CELL.md"] + (VISION_CODE if a.vision else []):
         src, dst = os.path.join(ROOT, rel), os.path.join(code, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.isdir(src):
             shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*ar.AGENT_CODE_SKIP))
         else:
             shutil.copy2(src, dst)
-    planner_binds = planner_service.sandbox_binds(code) if a.planner else []    # ORA's files: bound, not copied
     with open(os.path.join(run, "robotd", "README"), "w") as f:
         f.write(f"robotd's recording is {record}; this episode's requests start at byte {req_offset} of its "
                 "requests.jsonl\n")
@@ -1884,7 +1834,6 @@ def main():
              ["/bin/bash", f"{ar.HARNESS}/standin_pi.sh", f"{sim_ctl}/ctl/control.sock" if sim_ctl else "/nonexistent",
               *hidden] if a.agent == "pi-standin" else
              [f"{ar.ROBOT_VENV}/bin/python", f"{ar.HARNESS}/standin_vision.py"] if a.agent == "vision-standin" else
-             [f"{ar.ROBOT_VENV}/bin/python", f"{ar.HARNESS}/standin_planner.py"] if a.agent == "planner-standin" else
              pi_argv() if a.agent == "pi" else
              [f"{ar.CODEX_DIR}/bin/codex", "app-server", "--stdio"] if steer
              else ar.agent_argv(a.agent, a.prompt, run, llm))
@@ -1928,13 +1877,9 @@ def main():
                         {"sim": False, "addr": cam_addr} if a.sim else {"addr": cam_addr}),
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
                        "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
-            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["planner"] if a.planner else []),
-                                                   *(["vision"] if a.vision else [])]),
+            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["vision"] if a.vision else [])]),
                             "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
-                                                            *(["planner"] if a.planner else []),
                                                             *(["vision"] if a.vision else [])])},
-            "planner": {"enabled": a.planner, **({"ora_files": {rel: list(v) for rel, v in
-                                                             planner_service.ORA_FILES.items()}} if a.planner else {})},
             **({"vision": {"on": True, "python": a.vision_python, "report": report}} if a.vision else {}),
             "arms_start": state, "limits": {"wall_s": a.wall_h * 3600, "memory_gb": a.mem_cap_gb,
                                             "process_memory_gb": a.mem_cap_process_gb},
@@ -1945,7 +1890,6 @@ def main():
 
     notes = meta["notes"]
     agent = proxy = watchdog = witness = video = streams = t_agent = vision = None
-    planner_svc = planner_proxy = None
     forwards = []
     end_reason, rc = None, None
     stopping = threading.Event()
@@ -1954,20 +1898,6 @@ def main():
     try:
         # ---- the sockets the sandbox reaches, the egress proxy, the scene before the agent
         forwards = [Forward(f"{tmp}/sock/robot.sock", *tcp(a.robot)), Forward(f"{tmp}/sock/cameras.sock", *tcp(cam_addr))]
-        if a.planner:                                    # ORA's planner service, warm before the agent's clock starts
-            import planner_service
-            os.makedirs(os.path.join(run, "planner"), exist_ok=True)
-            planner_svc = planner_service.Service(desc, os.path.join(run, "planner"),
-                                                  device=f"cuda:{a.gpu}" if a.sim else "cuda:0")
-            info = planner_svc.start()
-            planner_proxy = planner_service.Proxy(f"{tmp}/sock/{PLANNER_SOCK}", "127.0.0.1", planner_svc.port,
-                                                  planner_svc.token, os.path.join(run, "planner", "calls.jsonl"))
-            meta["planner"].update({k: info[k] for k in ("ora", "ora_commit", "argv", "robot_file", "arm_bases",
-                                                         "warm_s", "engine_ready_s", "gpu_mib_at_ready")},
-                                   robot_file_sha256=hashlib.sha256(open(info["robot_file"], "rb").read()).hexdigest(),
-                                   revision=info["ready"].get("revision"), session=info["ready"].get("session"),
-                                   socket=f"{ar.SOCKS}/{PLANNER_SOCK}", calls="planner/calls.jsonl")
-            print(f"planner: ready in {info['warm_s']} s, GPU {info['gpu_mib_at_ready']} MiB", flush=True)
         if pi:                                           # the key stays in this process: the model proxy adds it
             proxy = ar.ModelProxy(f"{tmp}/egress/model.sock", a.endpoint, key, a.tag, password, None,
                                   os.path.join(run, "pi", "requests.jsonl"), os.path.join(run, "pi", "first-request.json"),
@@ -2006,10 +1936,9 @@ def main():
         if push:
             os.makedirs(os.path.join(ws, ".robot", "events"), exist_ok=True)
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
-                            a.agent in ("standin", "pi-standin", "vision-standin", "planner-standin"), cams_dir,
+                            a.agent in ("standin", "pi-standin", "vision-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
-                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner, vision=a.vision,
-                            planner_binds=planner_binds)
+                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, vision=a.vision)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -2031,7 +1960,7 @@ def main():
         with open(os.path.join(ws, "AGENTS.md"), "w") as f:
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                              playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision,
+                              playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
                               discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md")),
@@ -2238,13 +2167,6 @@ def main():
             meta["witness"] = {"frames": witness.frames, "period_s": a.witness_s, "errors": witness.errors}
         for fw in forwards:
             fw.close()
-        if planner_proxy is not None:                    # the planner: its calls, then the service closed
-            planner_proxy.close()
-            import planner_service
-            meta["planner"]["summary"] = planner_service.summary(os.path.join(run, "planner", "calls.jsonl"))
-        if planner_svc is not None:
-            meta["planner"]["gpu_mib_at_end"] = planner_svc.gpu_mib()
-            planner_svc.stop()
         if proxy is not None:
             proxy.close()
         if vision is not None:

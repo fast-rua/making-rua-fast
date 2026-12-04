@@ -5,8 +5,14 @@ The fixtures are AGENTS.md for a few launcher configurations, written at dc5e78b
 (docs/SPEC.md section 4, model-visible identity). After such a deliberate change, rewrite the fixtures in that commit:
 
     python tests/test_agents_md.py --write
+
+tests/data/agents_md.json holds the length and SHA-256 of what `scripts/agent_run_real.py ... --print agents-md`
+prints for a few command lines (the launcher's defaults included); a deliberate change updates them in its commit.
 """
+import hashlib
+import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -16,6 +22,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import agent_run_real as arr                             # noqa: E402
 
 FIXTURES = os.path.join(ROOT, "tests", "data", "agents_md")
+PRINTED = json.load(open(os.path.join(ROOT, "tests", "data", "agents_md.json")))["cases"]
 STARTED = "2026-12-03 00:00:00 UTC"
 # name -> (task, agents_md keyword arguments): the smoke and comparison runs' configurations, and the real cell's
 CONFIGS = {
@@ -39,6 +46,15 @@ def render(name: str, **extra) -> str:
 def test_agents_md_without_vision_is_as_it_was(name):
     want = open(os.path.join(FIXTURES, f"{name}.md"), encoding="utf-8").read()
     assert render(name) == want
+
+
+@pytest.mark.parametrize("case", sorted(PRINTED))
+def test_printed_agents_md_is_byte_identical(case):
+    out = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "agent_run_real.py"), *PRINTED[case]["argv"]],
+                         capture_output=True, cwd=ROOT, env=dict(os.environ, PYTHONPATH=ROOT), timeout=120)
+    assert out.returncode == 0, out.stderr.decode()[-2000:]
+    assert (len(out.stdout), hashlib.sha256(out.stdout).hexdigest()) == \
+        (PRINTED[case]["bytes"], PRINTED[case]["sha256"])
 
 
 @pytest.mark.parametrize("name", ["sim-realtime-pi-pipelined", "real-codex"])

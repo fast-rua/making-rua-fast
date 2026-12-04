@@ -46,16 +46,12 @@ What is taken from ORA is leaf code and facts only (6, "Rule").
 - continuous camera video, served by camerad, which is the default in simulation;
 - `--pipelined`.
 
-`--planner` is available but off: no episode called the planner. The branch `planner-refcode` (`c9fed6b`,
-`5475845`), which puts PLANNER.md and the examples' code in AGENTS.md (+38 KB), is not merged: its example 05 is a
-bowl-stacking recipe (bowl measurement, wall grasp, place offsets), and in a `stack_bowls` prompt that is expert code
-for the evaluated task. `main`'s example 05 is a bowl example too; it is made task-neutral before any `--planner`
-measurement. `--pi-codex-rules` stays as an option, off: it did not beat the server temperature alone, and its runs
-replay from their recorded files.
+`--pi-codex-rules` stays as an option, off: it did not beat the server temperature alone, and its runs replay from
+their recorded files.
 
-**Removed on 2026-12-04: Context vNext (`--context vnext`).** The owner dropped the dependency on ORA, and what the
-runs do not use is deleted rather than reimplemented. Runs made with it replay and re-evaluate at the local tag
-`archive/pre-ora-removal-20261204` (main `fb69d5a`).
+**Removed on 2026-12-04: Context vNext (`--context vnext`) and the planner (`--planner`).** The owner dropped the
+dependency on ORA, and what the runs do not use is deleted rather than reimplemented. No episode called the planner.
+Runs made with either replay and re-evaluate at the local tag `archive/pre-ora-removal-20261204` (main `fb69d5a`).
 
 **Evidence** (`stack_bowls`, realtime simulation, single runs per seed, so these are spreads rather than means):
 
@@ -427,8 +423,8 @@ interleaved. A step that does not improve success or wall time is not kept as th
 | 3d | Context: ORA's Context vNext in place of the baseline retention (6.1) | 1–2 days | request bytes, cache hit rate, model time; success unchanged |
 
 Order: 3a and 3b are built in parallel; 3a is measured first, because without perception the agent finds the bowls
-by colour masks, and every later arm is measured with perception on. 3c–3e are independent of each other. 3d was
-built, measured and removed on 2026-12-04 (section 0).
+by colour masks, and every later arm is measured with perception on. 3c–3e are independent of each other. 3b and 3d
+were built and then removed on 2026-12-04 (section 0).
 
 **ORA evidence readers** go in alongside Phase 3. They are needed before any result is shown in ORA's tools:
 
@@ -470,13 +466,12 @@ addition reports its size in AGENTS.md. Leaf code means:
 - context retention;
 - physical facts about the cell.
 
-Control flow means the Supervisor, typed tools, per-step observations, `wait`, and required sequences. For tools, context management and the
+Control flow means the Supervisor, typed tools, per-step observations, `wait`, and required sequences. For tools and the
 system prompt, the fork uses ORA's own modules and policy text from the pinned checkout (`ORA_PIN`), and writes only
 the adapter the fork's API needs. Where that means:
 
-- **Agent-side Python.** ORA's agent-side Python (`ora/agent/toolkit/` lib and tools, `curobo_client.py`,
-  `open_timing.py`) is bound read-only into the sandbox, file by file, or, when it needs the trusted host, runs in
-  the host-side proxy.
+- **Agent-side Python.** ORA's agent-side Python (`ora/agent/toolkit/` lib and tools) is bound read-only into the
+  sandbox, file by file, or, when it needs the trusted host, runs in the host-side proxy.
 - **Policy text.** ORA's policy text (`ora/policy/...`) is used by path, with its SHA-256 recorded.
 - **What stays hidden.** The scene checks and rubrics stay out of the sandbox.
 
@@ -565,19 +560,8 @@ typed-interface rework.
   - upstream's "Using libraries": the URDF and MJCF from `r.description`, cuRobo and PyRoKi in the libs Python, and
     `r.move(qs, joints=names, times=...)` to run a planner's path;
   - no ORA tutorial content.
-- **Phase 3b:** ORA's tutorial mode as importable modules and runnable examples, not as a mode with its own
-  ceremony. cuRobo is reached the way ORA reaches it, as a service, not run in the sandbox:
-  - **Planner:** ORA's planner service (`ora planner serve`, a warm cuRobo V2 worker). `curobo_client.py` (standard
-    library plus numpy, cuRobo's classes and calls forwarded unchanged) is bound into the sandbox and reaches the
-    service through a socket the host proxies, as the vision client does. The agent keeps its planner object and
-    voxel world in the kernel namespace, so the world is built once and updated.
-  - **Timing:** `timing.py`, pure-NumPy retiming into `r.move(qs, times=t, joints=names)`. From
-    `ora/agent/code_mode/typed/open_timing.py`.
-  - **Examples:** `examples/`, the tutorial steps rewritten on upstream's API. From
-    `ora/policy/tutorials/primitives-v1-background/`.
-  - The ORA paths are on branch `yuanbo/end-correction-D-keep`.
-  - Where the planner service runs (this host's 8 GB GPU next to MuJoCo's EGL, or B200) is decided when 3b starts,
-    by measured GPU memory.
+- **Phase 3b:** ORA's cuRobo V2 planner service (`ora planner serve`), its client, timing and tutorial examples
+  behind `--planner`. No episode called the planner, and it was removed on 2026-12-04 (section 0).
 
 ## 7. Merges
 
