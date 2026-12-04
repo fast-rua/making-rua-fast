@@ -674,7 +674,9 @@ class ModelProxy:
     connection, the response streamed back as it arrives. One JSON line per request in the log: status, times, sizes,
     the messages and images the request carried, how many of its leading messages are the previous request's, and the
     usage its stream or reply reported (self.requests holds the same); a connection closed before any request is a line
-    with "empty": true. The first chat request's body goes to first_path: what the model saw at the start."""
+    with "empty": true. The first chat request's body goes to first_path: what the model saw at the start. An http://
+    endpoint (a loopback tunnel) is reached without TLS; a streamed reply's first token (content, reasoning or a tool
+    call) is timed (ttft_s) and the model it names recorded (resp_model)."""
 
     TIMEOUT = 600.0                                      # s without a byte from the gateway (Pi's own limit is 300)
     ROUTES = {("POST", "/v1/chat/completions"): "/chat/completions", ("GET", "/v1/models"): "/models"}
@@ -685,10 +687,11 @@ class ModelProxy:
     def __init__(self, path: str, endpoint: str, key: str, session: str, token: str, ca: str, log_path: str,
                  first_path: str):
         u = urllib.parse.urlsplit(endpoint)
-        self.host, self.port, self.base = u.hostname, u.port or 443, u.path.rstrip("/")
+        self.tls = u.scheme != "http"
+        self.host, self.port, self.base = u.hostname, u.port or (443 if self.tls else 80), u.path.rstrip("/")
         self.set = {"Authorization": f"Bearer {key}", "X-Session-Id": session, "Accept-Encoding": "identity"}
         self.token = f"Bearer {token}"
-        self.ctx = ssl.create_default_context(cafile=ca)
+        self.ctx = ssl.create_default_context(cafile=ca or None) if self.tls else None
         self.first_path, self.requests, self.previous = first_path, [], []
         self.log, self.lock = open(log_path, "a"), threading.Lock()
         self.srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -729,22 +732,29 @@ class ModelProxy:
         images = sum(1 for m in msgs if isinstance(m, dict) and isinstance(m.get("content"), list)
                      for c in m["content"] if isinstance(c, dict) and c.get("type") == "image_url")
         return {"req_bytes": len(body), "model": req.get("model"), "max_tokens": req.get("max_tokens"),
-                "reasoning_effort": req.get("reasoning_effort"), "stream": req.get("stream"), "messages": len(msgs),
+                "reasoning_effort": req.get("reasoning_effort"), "temperature": req.get("temperature"),
+                "stream": req.get("stream"), "messages": len(msgs),
                 "images": images, "tools": len(req.get("tools") or []),
                 "_hashes": [hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest() for m in msgs]}
 
     @staticmethod
-    def _usage(entry: dict, data: bytes):
-        """A stream event's, or a whole reply's, usage and finish reason into entry."""
+    def _usage(entry: dict, data: bytes, t0: float | None = None):
+        """A stream event's, or a whole reply's, usage, finish reason, model and (t0: a stream's start) first
+        token into entry."""
         try:
             ev = json.loads(data)
         except ValueError:
             return
         if isinstance(ev, dict):
             entry["usage"] = ev.get("usage") or entry.get("usage")
+            entry["resp_model"] = ev.get("model") or entry.get("resp_model")
             for c in ev.get("choices") or []:
                 if isinstance(c, dict) and c.get("finish_reason"):
                     entry["finish_reason"] = c["finish_reason"]
+                d = c.get("delta") if isinstance(c, dict) else None
+                if t0 is not None and "ttft_s" not in entry and isinstance(d, dict) and \
+                        (d.get("content") or d.get("reasoning_content") or d.get("reasoning") or d.get("tool_calls")):
+                    entry["ttft_s"] = round(time.time() - t0, 3)
 
     def _handle(self, conn):
         t0, entry, up = time.time(), {"wall": round(time.time(), 3)}, None
@@ -780,7 +790,8 @@ class ModelProxy:
                     with open(self.first_path, "wb") as out:
                         out.write(body)
             conn.settimeout(None)
-            up = http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=self.TIMEOUT)
+            up = (http.client.HTTPSConnection(self.host, self.port, context=self.ctx, timeout=self.TIMEOUT)
+                  if self.tls else http.client.HTTPConnection(self.host, self.port, timeout=self.TIMEOUT))
             up.request(method, self.base + route, body=body,
                        headers={**{k: v for k, v in headers.items() if k not in self.DROP}, **self.set})
             resp = up.getresponse()
@@ -803,7 +814,7 @@ class ModelProxy:
                 *lines, buf = buf.split(b"\n")
                 for ln in lines:
                     if ln.startswith(b"data:") and ln[5:].strip() not in (b"", b"[DONE]"):
-                        self._usage(entry, ln[5:])
+                        self._usage(entry, ln[5:], t0)
             if whole:
                 self._usage(entry, whole)
             entry["resp_bytes"] = size
@@ -833,7 +844,8 @@ class ModelProxy:
             if r.get("path") != "/v1/chat/completions":
                 continue
             u = r.get("usage") or {}
-            row = {"t_s": round(r["wall"] - t_agent, 1), "dur_s": r.get("dur_s"), "status": r.get("status"),
+            row = {"t_s": round(r["wall"] - t_agent, 1), "dur_s": r.get("dur_s"), "ttft_s": r.get("ttft_s"),
+                   "status": r.get("status"), "model": r.get("resp_model"),
                    "input": u.get("prompt_tokens"),
                    "cached": (u.get("prompt_tokens_details") or {}).get("cached_tokens"),
                    "cached_est": (last or 0) if r.get("extends_previous") else 0,

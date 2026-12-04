@@ -48,6 +48,26 @@ the Codex driver, pruning, the prompt's sections, the recordings, the profile):
   scripts/agent_run.py takes it) is verdict.json's "verdict".
 - Paths come from one install folder, $ROBOT_HOME (default ~/robot-cell; docs/SETUP.md), as on the cell.
 
+--agent pi runs Pi (@earendil-works/pi-coding-agent 1.3.0, $ROBOT_HOME/pi/node_modules or $PI_MODULES) in Codex's
+place, in the same one-layer sandbox, in RPC mode (`pi --mode rpc`), driven by scripts/agent/pi_driver.py (steering,
+as with Codex: the operator's inbox, program, operator and action messages, delivered at Pi's own boundaries; module
+docstring there). Pi has its own read, bash, edit and write tools, AGENTS.md as its context file, auto-compaction
+off, and the extensions PI_EXTENSIONS (scripts/agent/): pi_reports.js (the driver's messages), pi_context.js (after
+--prune-images new images, all but the newest --prune-keep images and 1 monitor image become notes, as Codex's
+driver prunes; temperature), pi_guard.js (write and edit only under /workspace
+and /tmp), pi_timeout.js (a bash call without a timeout gets 600 s), pi_length.js (a reply cut off at max_tokens gets
+one more request). Its commands run as Codex's do here, in the outer sandbox. The model is reached only through
+agent_run.py's ModelProxy: the sandbox's 127.0.0.1:3128 is bridged (sandbox_init.py) to a unix socket served here,
+which forwards POST /v1/chat/completions and GET /v1/models to --endpoint with the key (--key-file, --key-name),
+which never enters the sandbox: Pi's models.json holds the episode's token. AGENTS.md differs from Codex's only where
+it names Codex or its tools (PI_AGENTS_MD) and in the bash time limit's line. RUN/pi/ holds the Pi side: home/ (Pi's
+agent directory and its session), session.jsonl (a copy), rpc.jsonl (the RPC stream both ways), driver.jsonl (each
+message's hand-over and each request's record), requests.jsonl (the model proxy's), first-request.json, stderr.log.
+meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
+prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
+and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
+scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command).
+
 RUNS/<tag>/ is agent_run.py's (meta.json, verdict.json, workspace/, workspace.git/, codex/, sandbox/, logs/), plus
 witness/, before.json and the video. At the end, scripts/run_log.py makes it the episode's complete log: robotd/ gets
 the episode's window of robotd's recording (its requests, tick files and program sources), and timeline.jsonl and
@@ -57,6 +77,8 @@ commands in one time order.
 from __future__ import annotations
 
 import argparse
+import glob
+import hashlib
 import json
 import os
 import re
@@ -76,6 +98,7 @@ sys.path.insert(0, ROOT)
 import agent_run as ar                                   # noqa: E402
 sys.path.insert(0, os.path.join(ROOT, "scripts", "agent"))
 from codex_driver import CodexDriver                     # noqa: E402
+from pi_driver import PiDriver                           # noqa: E402
 import run_log                                           # noqa: E402
 
 import numpy as np                                       # noqa: E402
@@ -102,6 +125,41 @@ STREAMS_DEPTH_FPS = 3.0                                  # ... and RGB-D grabs (
 RECORDINGS = "/var/record/cameras"                       # ... where the sandbox sees them (read-only)
 TOOLS = "/opt/harness/tools"                             # ffmpeg, first on the sandbox's PATH
 PARK_TIMEOUT_S = 90.0
+# --agent pi: Pi 1.3.0 (the version ORA's agent core pins) on Node, both bound read-only; the model as ORA's provider
+# profile b200_dsk1017_low_16k shapes its requests (~/.config/ora/providers.yaml): DeepSeek-V4.1-Flash-1017,
+# reasoning_effort low, temperature 0.0, max_tokens 16384, streamed, a system message, at a loopback endpoint
+PI_MODULES = os.environ.get("PI_MODULES") or os.path.join(REAL, "pi", "node_modules")
+PI_ENDPOINT = "http://127.0.0.1:8100/v1"
+PI_KEY_FILE, PI_KEY_NAME = "~/.config/ora/pi-auth.json", "ora:ORA_B200_DSK1017_LOW_16K_API_KEY"
+PI_PROFILE = {"profile": "b200_dsk1017_low_16k", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+              "reasoning_effort": "low", "temperature": 0.0, "max_tokens": 16384, "context_window": 1048576,
+              "stream": True, "system_role": "system", "api": "openai-completions"}
+PI_EXTENSIONS = ["pi_reports.js", "pi_context.js", "pi_guard.js", "pi_timeout.js", "pi_length.js"]
+PI_KEEP_MONITOR_IMAGES = 1                               # with --prune-keep's newest images (pi_context.js)
+# AGENTS.md for Pi: Codex's, changed only where it names Codex or its tools (the exec cell and view_image, the image
+# detail, the moves to a fresh thread, yield_time_ms): Pi's bash returns when its command ends, a [views] path is
+# opened with read, and after many images the older ones become notes (pi_context.js, in batches as Codex's driver)
+PI_AGENTS_MD = [
+    ("A smaller image costs less (`viz.show_cameras(name, r, width=640)`). Attach images\n"
+     "  at the default detail: this Codex drops an image sent with detail \"low\" (the model gets a note instead). The\n"
+     "  harness moves the conversation to a fresh thread after many images: older images become notes naming their\n"
+     "  files, which you can view again.\n",
+     "A smaller image costs less (`viz.show_cameras(name, r, width=640)`). After many\n"
+     "  images, the older ones in the conversation become notes naming their files, which you can open again.\n"),
+    ("- **A command's images can come back in the step that ran it.** A program that showed images prints\n"
+     "  `[views] [\"/path/a.png\", ...]` (one JSON list) as it exits, so the same exec cell can attach them, e.g.\n"
+     "  `const o = (await tools.exec_command({cmd, yield_time_ms: 20000})).output; text(o);`\n"
+     "  `for (const p of JSON.parse((o.match(/^\\[views\\] (.*)$/m) || [, \"[]\"])[1])) "
+     "image((await tools.view_image({path: p})).image_url);`\n"
+     "  Viewing them in a later step costs another round trip.\n",
+     "- **A command's images come back as files.** A program that showed images prints\n"
+     "  `[views] [\"/path/a.png\", ...]` (one JSON list) as it exits; open them with the `read` tool (a PNG comes back\n"
+     "  as an image; several `read` calls can go in one step). Viewing them costs another round trip.\n"),
+    ("- **A command that runs longer than its `yield_time_ms` returns early,** and seeing how it ended takes another step;\n"
+     "  with a `yield_time_ms` longer than its motions, it all comes back at once. `python -m robot run` programs report\n",
+     "- **A command returns when it ends,** with all of its output (or at its time limit). `python -m robot run` programs report\n"),
+]
+PI_YIELD_BULLET = re.compile(r"- \*\*Give every kernel call a long `yield_time_ms` \(60000\)\.\*\*[^\n]*\n(?:  [^\n]*\n)*")
 
 REAL_WORLD = (
     "**The world** is the real robot cell described in \"The real cell\" below (`docs/REAL_CELL.md`): two YAM arms "
@@ -542,7 +600,7 @@ instead:
 def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, streams_fps: float = 0.0,
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
-              playbook: bool = False) -> str:
+              playbook: bool = False, pi: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -551,9 +609,10 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     word the same. push: kernel actions' end reports come as messages (ACTIONS_PUSH), else the call that waits on an
     action gets it (ACTIONS_WAIT). staggered (needs push): actions are queued behind the running one (ACTIONS_STAGGER).
     playbook: docs/AGENT_PLAYBOOK.md after those sections, a worked guide to the kernel and the queue from the runs
-    that went best (for models that need more than the sections give)."""
+    that went best (for models that need more than the sections give). pi: for Pi (--agent pi): the bash time
+    limit's line (agent_run.py's PI_TIMEOUT_LINE), and PI_AGENTS_MD where the text names Codex or its tools."""
     clock = sim or "realtime"
-    text = ar.render_agents_md(instruction, False, wall_h, started, None, clock, memory)
+    text = ar.render_agents_md(instruction, False, wall_h, started, None, clock, memory, pi=pi)
     world = ar.WORLD[clock]
     assert world in text
     if not sim:
@@ -591,6 +650,12 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
              "`r.cameras()`)."),):
         assert old in text, old
         text = text.replace(old, new)
+    if pi:
+        for old, new in PI_AGENTS_MD if time_facts else ():
+            assert old in text, old
+            text = text.replace(old, new)
+        text = PI_YIELD_BULLET.sub("", text)
+        assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
     return text
 
 
@@ -610,11 +675,41 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
-                 recordings: str | None = None, events: str | None = None, staggered: bool = False) -> list:
+                 recordings: str | None = None, events: str | None = None, staggered: bool = False,
+                 pi: bool = False, prune: tuple = (20, 4)) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
-    directory) ROBOT_KERNEL_EVENTS."""
-    a = ar.bwrap_argv(run, tmp, inner, False, False, stop_r, host_log, password, models, None, llm, None, False, None)
+    directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
+    command shell and its extensions: Pi's own bash runs commands here, as Codex does in one layer, and the
+    extensions are PI_EXTENSIONS, with their settings in the environment (prune: --prune-images and --prune-keep,
+    for pi_context.js)."""
+    if pi:
+        saved = ar.PI_MODULES
+        ar.PI_MODULES = PI_MODULES
+        try:
+            a = ar.bwrap_argv(run, tmp, inner, False, False, stop_r, host_log, password, models, None, llm, None, True,
+                              None)
+        finally:
+            ar.PI_MODULES = saved
+        drop = [os.path.join(ar.HERE, "pi_shell.sh")] + [os.path.join(ar.HERE, n) for n in ar.PI_EXTENSIONS]
+        k = 0
+        while k < len(a):
+            if a[k] == "--ro-bind" and a[k + 1] in drop:
+                del a[k:k + 3]
+            else:
+                k += 1
+        i = a.index("--clearenv")
+        binds = [x for n in PI_EXTENSIONS for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
+        if standin:
+            binds += ["--ro-bind", os.path.join(ar.HERE, "standin_pi.sh"), f"{ar.HARNESS}/standin_pi.sh"]
+        env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_PRUNE_AFTER": str(prune[0]),
+               "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
+               "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
+        a = a[:i] + binds + a[i:i + 1] + [x for k_, v in env.items() for x in ("--setenv", k_, v)] + a[i + 1:]
+        standin = False                                  # its own probe, bound above
+    else:
+        a = ar.bwrap_argv(run, tmp, inner, False, False, stop_r, host_log, password, models, None, llm, None, False,
+                          None)
     a[0] = BWRAP
     cs = ar.command_sandbox()
     k = next(i for i in range(len(a)) if a[i:i + len(cs)] == cs)
@@ -637,6 +732,167 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         if staggered:
             extra += ["--setenv", "ROBOT_KERNEL_STAGGER", "1"]
     return a[:i] + binds + a[i:i + 1] + extra + a[i + 1:]
+
+
+def pi_settings(retries: int) -> dict:
+    """--agent pi: Pi's settings.json (read-only in the sandbox): the provider profile's model and effort, Pi's own
+    bash (commands run in the outer sandbox, as Codex's do in one layer), auto-compaction off, no cache warming,
+    retries about 2, 4, ... 60 s apart."""
+    return {"defaultProvider": ar.PI_PROVIDER, "defaultModel": PI_PROFILE["model"],
+            "defaultThinkingLevel": PI_PROFILE["reasoning_effort"], "defaultProjectTrust": "never",
+            "quietStartup": True, "cacheWarming": "off", "compaction": {"enabled": False},
+            "retry": {"enabled": retries > 0, "maxRetries": retries, "baseDelayMs": 2000, "maxAgentDelayMs": 60000}}
+
+
+def pi_models(token: str) -> dict:
+    """--agent pi: Pi's models.json (read-only in the sandbox): the model proxy through the loopback bridge, with the
+    episode's token as all the API key Pi has; Chat Completions with a system message, max_tokens, reasoning_effort."""
+    return {"providers": {ar.PI_PROVIDER: {
+        "baseUrl": f"http://127.0.0.1:{ar.PROXY_PORT}/v1", "api": PI_PROFILE["api"], "apiKey": token,
+        "models": [{"id": PI_PROFILE["model"], "name": PI_PROFILE["model"].split("/")[-1], "reasoning": True,
+                    "input": ["text", "image"], "contextWindow": PI_PROFILE["context_window"],
+                    "maxTokens": PI_PROFILE["max_tokens"],
+                    "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+                    "compat": {"supportsDeveloperRole": False, "supportsStore": False, "maxTokensField": "max_tokens",
+                               "supportsReasoningEffort": True}}]}}}
+
+
+def pi_argv() -> list:
+    """--agent pi: Pi's command inside the sandbox: RPC mode, its four tools, PI_EXTENSIONS and nothing else."""
+    return [f"{ar.NODE_DIR}/bin/node", f"{ar.PI_DIR}/node_modules/{ar.PI_PACKAGE}/dist/bundle/cli.js", "--mode", "rpc",
+            "--provider", ar.PI_PROVIDER, "--model", PI_PROFILE["model"], "--thinking", PI_PROFILE["reasoning_effort"],
+            "--tools", ",".join(ar.PI_TOOLS), "--session-dir", f"{ar.PI_HOME}/sessions", "--no-extensions",
+            *[x for name in PI_EXTENSIONS for x in ("--extension", f"{ar.HARNESS}/{name}")], "--no-mcp",
+            "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve"]
+
+
+def pi_info() -> dict:
+    pkg = json.load(open(os.path.join(PI_MODULES, ar.PI_PACKAGE, "package.json")))
+    node = subprocess.run([ar.NODE, "--version"], capture_output=True, text=True).stdout.strip()
+    return {"package": pkg["name"], "version": pkg["version"], "node": node, "node_path": ar.NODE,
+            "modules": PI_MODULES,
+            "extensions": {n: hashlib.sha256(open(os.path.join(ar.HERE, n), "rb").read()).hexdigest()
+                           for n in PI_EXTENSIONS},
+            "driver": hashlib.sha256(open(os.path.join(ar.HERE, "pi_driver.py"), "rb").read()).hexdigest()}
+
+
+def model_key(path: str, name: str) -> str:
+    """--agent pi: the model's API key, from a JSON file outside the sandbox ({name: {"key": ...}}). Held by the model
+    proxy in this process only; never written, logged or bound into the sandbox."""
+    with open(os.path.expanduser(path)) as f:
+        entry = json.load(f)[name]
+    key = entry["key"] if isinstance(entry, dict) else entry
+    if not isinstance(key, str) or not key.strip():
+        raise SystemExit(f"{path}: no key under {name!r}")
+    return key.strip()
+
+
+def endpoint_models(endpoint: str, key: str) -> list:
+    """The model ids the endpoint reports (GET /v1/models), with the key; raises if it does not answer."""
+    import urllib.request
+    req = urllib.request.Request(endpoint.rstrip("/") + "/models", headers={"Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return [m.get("id") for m in (json.load(r).get("data") or [])]
+
+
+def tree_sha(root: str, rels: list) -> dict:
+    """SHA-256 of each tree (or file) under root, over its files' relative paths and contents (caches left out)."""
+    out = {}
+    for rel in rels:
+        top, h, n = os.path.join(root, rel), hashlib.sha256(), 0
+        files = [top] if os.path.isfile(top) else sorted(
+            os.path.join(d, f) for d, dirs, fs in os.walk(top) for f in fs
+            if "__pycache__" not in d and not f.endswith(".pyc"))
+        for path in files:
+            h.update(os.path.relpath(path, root).encode() + b"\0" + open(path, "rb").read() + b"\0")
+            n += 1
+        out[rel] = {"sha256": h.hexdigest(), "files": n}
+    return out
+
+
+def robotd_dev(r, addr: str, sim_proc) -> dict:
+    """robotd's developer flag (--dev: dev_truth and render_free served): in its command line, and whether robotd
+    answers dev_truth on the agent's socket. It must be off."""
+    argv = list(getattr(sim_proc, "argv", None) or [])
+    if not argv:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                cmd = [x.decode("utf-8", "replace") for x in open(f"/proc/{pid}/cmdline", "rb").read().split(b"\0")]
+            except OSError:
+                continue
+            if "robotd.server" in cmd and addr in cmd:
+                argv = cmd
+                break
+    try:
+        r._call("dev_truth")
+        served = True
+    except Exception:                                    # noqa: BLE001 -- refused: not a developer driver
+        served = False
+    return {"dev_flag": "--dev" in argv if argv else None, "dev_truth_served": served,
+            "argv_found": bool(argv)}
+
+
+def delivery_summary(messages: list, actions: list) -> dict:
+    """--agent pi: how the driver's messages reached the session (pi_driver.py's records): counts by how, the
+    undelivered ones, and for action reports (written by the kernel) received - written (the harness picking it up)
+    and delivered - written (in the session, so in every later request), median and max, per how."""
+    import statistics
+
+    def stats(xs):
+        xs = sorted(x for x in xs if x is not None)
+        return {"n": len(xs), "median_s": round(statistics.median(xs), 3) if xs else None,
+                "p90_s": round(xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))], 3) if xs else None,
+                "max_s": round(xs[-1], 3) if xs else None}
+    allrec = list({r["report"]: r for r in messages + [r for r in actions if isinstance(r, dict) and "report" in r]
+                   }.values())                       # an action's record is also among the driver's messages
+    out = {"messages": len(allrec), "by_how": {}, "undelivered": [r.get("report") for r in allrec if not r.get("delivered")]}
+    for r in allrec:
+        out["by_how"][str(r.get("how"))] = out["by_how"].get(str(r.get("how")), 0) + 1
+    acts = [r for r in actions if isinstance(r, dict) and r.get("written") is not None and "report" in r]
+    for how in ("in_turn", "new_turn", None):
+        sel = [r for r in acts if how is None or r.get("how") == how]
+        out[f"actions_{how or 'all'}"] = {
+            "received_minus_written": stats([r["received"] - r["written"] for r in sel if r.get("received")]),
+            "delivered_minus_written": stats([r["delivered"] - r["written"] for r in sel if r.get("delivered")])}
+    return out
+
+
+def pi_evidence(run: str, meta: dict, proxy, t0: float, audit: dict | None, secret: bytes, notes: list):
+    """--agent pi, at the end: the model requests (the proxy's log), Pi's session copied to pi/session.jsonl, the
+    SHA-256 of the system prompt the model got (the first request's system message) and whether AGENTS.md is in it
+    verbatim, and the key audit: the key in no sandbox process (scanned during the episode) and in no file of the run."""
+    if isinstance(proxy, ar.ModelProxy):
+        meta["model_requests"] = proxy.summary(t0)
+    sessions = sorted(glob.glob(os.path.join(run, "pi", "home", "sessions", "**", "*.jsonl"), recursive=True))
+    meta["pi_session_files"] = [os.path.relpath(x, run) for x in sessions]
+    if sessions:
+        shutil.copy2(sessions[-1], os.path.join(run, "pi", "session.jsonl"))
+    if len(sessions) > 1:
+        notes.append(f"Pi wrote {len(sessions)} session files; pi/session.jsonl is the last")
+    first = os.path.join(run, "pi", "first-request.json")
+    if os.path.exists(first):
+        try:
+            body = json.load(open(first))
+            sysmsg = next((m for m in body.get("messages") or [] if m.get("role") == "system"), None)
+            text = sysmsg["content"] if sysmsg and isinstance(sysmsg.get("content"), str) else \
+                "".join(c.get("text", "") for c in (sysmsg or {}).get("content") or [] if isinstance(c, dict))
+            agents = open(os.path.join(run, "workspace", "AGENTS.md")).read()
+            meta["system_prompt"] = {"sha256": hashlib.sha256(text.encode()).hexdigest(), "chars": len(text),
+                                     "agents_md_verbatim": agents.strip() in text, "from": "pi/first-request.json",
+                                     "request": {k: body.get(k) for k in ("model", "temperature", "reasoning_effort",
+                                                                          "max_tokens", "stream")},
+                                     "tools": [t.get("function", {}).get("name") for t in body.get("tools") or []]}
+            with open(os.path.join(run, "pi", "system-prompt.txt"), "w") as f:
+                f.write(text)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            notes.append(f"reading the first request failed: {e!r}")
+    files = ar.scan_files(run, secret)
+    meta["key_audit"] = {"files": files, **({"processes": {k: len(v) if k == "pids" else v for k, v in audit.items()}}
+                                            if audit is not None else {})}
+    if files["hits"] or (audit or {}).get("hits"):
+        notes.append(f"THE KEY WAS FOUND: processes {(audit or {}).get('hits')}, files {files['hits']}")
 
 
 def sim_task(name: str):
@@ -900,8 +1156,13 @@ class ActionEvents:
                 if self.tries[n] < 3:
                     continue
                 how = f"failed: {e!r}"[:300]
-            self.log.append({"file": n, "written": ev.get("written"), "delivered": round(time.time(), 3),
-                             "how": how, "report_s": ev.get("report_s"), "t1": ev.get("t1")})
+            if isinstance(how, dict):                   # the Pi driver's record of it, updated in place as Pi takes
+                how.update(file=n, written=ev.get("written"), report_s=ev.get("report_s"), t1=ev.get("t1"))
+                how.pop("text", None)                   # it: received, delivered (in the session), how (in_turn or
+                self.log.append(how)                    # new_turn), phase (pi_driver.py)
+            else:
+                self.log.append({"file": n, "written": ev.get("written"), "delivered": round(time.time(), 3),
+                                 "how": how, "report_s": ev.get("report_s"), "t1": ev.get("t1")})
             os.makedirs(os.path.join(self.dir, "delivered"), exist_ok=True)
             os.replace(path, os.path.join(self.dir, "delivered", n))
             if ev.get("phase") == "look":
@@ -962,9 +1223,16 @@ def main():
                     "least M m apart")
     ap.add_argument("--scene-arg", action="append", default=[], metavar="KEY=VALUE", help="--sim: a keyword for the scene")
     ap.add_argument("--tag", help="run directory name under " + ar.RUNS)
-    ap.add_argument("--agent", choices=["codex", "standin", "prompt-input"], default="codex",
-                    help="codex (the default); standin: a script that probes the sandbox and sends no robot command; "
+    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "prompt-input"], default="codex",
+                    help="codex (the default); pi: Pi 1.3.0 in RPC mode (module docstring); standin: a script that "
+                    "probes the sandbox and sends no robot command; pi-standin: the same in Pi's sandbox; "
                     "prompt-input: Codex renders its model-visible input (no model call)")
+    ap.add_argument("--endpoint", default=PI_ENDPOINT,
+                    help="--agent pi: the model's OpenAI-compatible endpoint, reached from here only (default %(default)s)")
+    ap.add_argument("--key-file", default=PI_KEY_FILE, help="--agent pi: the JSON file holding the endpoint's key")
+    ap.add_argument("--key-name", default=PI_KEY_NAME, help="--agent pi: the key's entry in --key-file")
+    ap.add_argument("--pi-retries", type=int, default=3,
+                    help="--agent pi: Pi's retries of a failed model request (2, 4, 8 ... s apart; 0: none)")
     ap.add_argument("--prompt", default=ar.PROMPT, help="the first user message (AGENTS.md carries the rest)")
     ap.add_argument("--robot", default="tcp:127.0.0.1:7410", help="robotd's address")
     ap.add_argument("--towel", default=None, metavar="[WxH][:COLOUR]",
@@ -1028,8 +1296,10 @@ def main():
                          "reasons, for the monitor's thinking text)")
     ap.add_argument("--prune-images", type=int, default=20, metavar="N",
                     help="after N new images, at a quiet moment, carry on in a new thread without the older images "
-                         "(scripts/agent/codex_driver.py; 0: never)")
-    ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps")
+                         "(scripts/agent/codex_driver.py; --agent pi: the older images become notes in every later "
+                         "request, scripts/agent/pi_context.js; 0: never)")
+    ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
+                    "always, the newest monitor* image)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1056,20 +1326,31 @@ def main():
     else:
         task = real_yam.TASKS[a.task]
         instruction = a.instruction or task.instruction(towel)
+    pi = a.agent in ("pi", "pi-standin")
+    if pi and (a.exec or a.effort or a.llm_model or tier):
+        ap.error("--agent pi runs the provider profile PI_PROFILE in RPC mode: no --exec, --effort, --llm-model or "
+                 "service tier")
     llm = ar.llm_spec("gpt", None, a.tag or "<tag>")
     if a.effort:
         llm["effort"] = a.effort
     if a.llm_model:
         llm["model"] = a.llm_model
+    if pi:
+        llm = {"name": "pi", "model": PI_PROFILE["model"], "effort": PI_PROFILE["reasoning_effort"], "provider": None,
+               "egress": []}
     # the push: kernel actions' end reports as messages (needs the app-server driver: not with --exec)
-    push = a.agent == "codex" and not a.exec and not a.no_events and not a.no_push
+    push = a.agent in ("codex", "pi") and not a.exec and not a.no_events and not a.no_push
     if a.staggered and not push:
-        ap.error("--staggered needs the push: the Codex agent with steering, without --no-events or --no-push")
+        ap.error("--staggered needs the push: the Codex or Pi agent with steering, without --no-events or --no-push")
     if a.print:
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                        playbook=a.playbook))
-        if a.print == "all":
+                        playbook=a.playbook, pi=pi))
+        if a.print == "all" and pi:
+            print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
+                  json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
+                  json.dumps(pi_models("<episode token>"), indent=1))
+        elif a.print == "all":
             print("\n" + "=" * 100 + "\nconfig.toml:\n" + codex_config_one_layer(llm, tier, a.reasoning_summary))
         return
     if not a.tag:
@@ -1082,6 +1363,16 @@ def main():
                  f"{ar.CODEX_PKG}/bin/codex login --device-auth")
     if not os.path.exists(BWRAP):
         ap.error(f"{BWRAP} is missing")
+    key = models_reported = None
+    if pi:
+        if not os.path.exists(os.path.join(PI_MODULES, ar.PI_PACKAGE, "package.json")):
+            ap.error(f"Pi is not installed at {PI_MODULES} (npm install --prefix {os.path.dirname(PI_MODULES)} "
+                     f"{ar.PI_PACKAGE}@1.3.0, or set PI_MODULES)")
+        key = model_key(a.key_file, a.key_name)
+        try:
+            models_reported = endpoint_models(a.endpoint, key)
+        except Exception as e:                           # noqa: BLE001
+            ap.error(f"the model endpoint {a.endpoint} does not answer: {e!r}")
 
     # ---- a simulated station (--sim): its robotd, started here
     sim_proc = sim_ctl = None
@@ -1108,7 +1399,8 @@ def main():
             ap.error("robotd serves no camera_addr: start robotd with --cameras (camerad)")
 
     # ---- run directory (agent_run.py's layout)
-    for sub in ("workspace", "sandbox", "logs", "codex/home", "robotd"):
+    for sub in ("workspace", "sandbox", "logs", "robotd", *(("pi/home/agent", "pi/home/sessions", "sandbox/codex-home")
+                                                          if pi else ("codex/home",))):
         os.makedirs(os.path.join(run, sub))
     tmp = tempfile.mkdtemp(prefix=f"robotapi-{a.tag[:40]}-", dir="/tmp")
     for sub in ("sock", "egress", "host", "tmp"):
@@ -1126,18 +1418,30 @@ def main():
                 "requests.jsonl\n")
     t_start = time.time()
     ws, history = os.path.join(run, "workspace"), os.path.join(run, "workspace.git")
-    password = secrets.token_urlsafe(24)
-    config = codex_config_one_layer(llm, tier, a.reasoning_summary)
-    with open(os.path.join(run, "codex", "home", "config.toml"), "w") as f:
-        f.write(config)
-    open(os.path.join(run, "codex", "home", "auth.json"), "w").close()     # the mount point for the login's bind
+    password = secrets.token_urlsafe(24)                # the egress proxy's password, or Pi's episode token
+    if pi:                                               # Pi's settings, and the command sandbox's file bwrap binds
+        config = None
+        for rel, obj in (("pi/home/agent/settings.json", pi_settings(a.pi_retries)),
+                         ("pi/home/agent/models.json", pi_models(password))):
+            ar.write_json(os.path.join(run, rel), obj)
+        with open(os.path.join(run, "sandbox", "codex-home", "config.toml"), "w") as f:
+            f.write(ar.command_sandbox_config(False))
+    else:
+        config = codex_config_one_layer(llm, tier, a.reasoning_summary)
+        with open(os.path.join(run, "codex", "home", "config.toml"), "w") as f:
+            f.write(config)
+        open(os.path.join(run, "codex", "home", "auth.json"), "w").close()     # the mount point for the login's bind
     if a.agent != "codex" and not os.path.exists(ar.CODEX_AUTH):          # a stand-in without a login: an empty one
         ar.CODEX_AUTH = os.path.join(tmp, "no-login.json")
         open(ar.CODEX_AUTH, "w").close()
     stop_r, stop_w = os.pipe()
-    steer = a.agent == "codex" and not a.exec
+    steer = a.agent in ("codex", "pi") and not a.exec
+    hidden = HIDDEN + ([os.path.expanduser(a.key_file), os.path.dirname(os.path.expanduser(a.key_file))] if pi else [])
     inner = (["/bin/bash", f"{ar.HARNESS}/standin_real.sh", *HIDDEN, record or "/nonexistent"]
-             if a.agent == "standin" else [f"{ar.CODEX_DIR}/bin/codex", "app-server", "--stdio"] if steer
+             if a.agent == "standin" else
+             ["/bin/bash", f"{ar.HARNESS}/standin_pi.sh", f"{sim_ctl}/ctl/control.sock" if sim_ctl else "/nonexistent",
+              *hidden] if a.agent == "pi-standin" else pi_argv() if a.agent == "pi" else
+             [f"{ar.CODEX_DIR}/bin/codex", "app-server", "--stdio"] if steer
              else ar.agent_argv(a.agent, a.prompt, run, llm))
     inbox = os.path.join(run, "steer", "inbox.jsonl")
     if steer:
@@ -1149,17 +1453,32 @@ def main():
                                      "gpu": a.gpu} if a.sim else None),
             "instruction": instruction, "agent": a.agent, "clock": clock or "real", "repo": ar.repo_state(),
             "host": socket.gethostname(),
-            "codex": {"version": ar.codex_version(), "model": llm["model"], "reasoning_effort": llm["effort"],
-                      "service_tier": tier or "default", "login": os.path.dirname(ar.CODEX_AUTH),
-                      "argv": inner, "config": config, "prompt": a.prompt,
-                      "steering": {"inbox": "steer/inbox.jsonl", "linger_s": a.linger_s} if steer else None,
-                      "reasoning_summary": a.reasoning_summary,
-                      "prune": {"after_images": a.prune_images, "keep": a.prune_keep} if steer else None},
-            "sandbox": {"kind": "bwrap, one layer", "bwrap": BWRAP, "network": "egress-proxy",
-                        "egress_allow": llm["egress"], "argv": "sandbox/bwrap.json",
+            **({"pi": {**pi_info(), "model": PI_PROFILE["model"], "endpoint": a.endpoint,
+                       "endpoint_models": models_reported, "request_shape": PI_PROFILE, "argv": inner,
+                       "prompt": a.prompt, "settings": pi_settings(a.pi_retries), "models": pi_models("<token>"),
+                       "steering": {"inbox": "steer/inbox.jsonl", "linger_s": a.linger_s,
+                                    "driver": "scripts/agent/pi_driver.py"} if steer else None,
+                       "images": {"prune_after": a.prune_images, "keep": a.prune_keep,
+                                  "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"},
+                       "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False}} if pi else
+               {"codex": {"version": ar.codex_version(), "model": llm["model"], "reasoning_effort": llm["effort"],
+                          "service_tier": tier or "default", "login": os.path.dirname(ar.CODEX_AUTH),
+                          "argv": inner, "config": config, "prompt": a.prompt,
+                          "steering": {"inbox": "steer/inbox.jsonl", "linger_s": a.linger_s} if steer else None,
+                          "reasoning_summary": a.reasoning_summary,
+                          "prune": {"after_images": a.prune_images, "keep": a.prune_keep} if steer else None}}),
+            "sandbox": {"kind": "bwrap, one layer", "bwrap": BWRAP,
+                        **({"network": "model-proxy", "model_proxy": {
+                            "socket": f"{ar.EGRESS}/model.sock", "bridge": f"127.0.0.1:{ar.PROXY_PORT}",
+                            "upstream": a.endpoint, "routes": [" ".join(x) for x in ar.ModelProxy.ROUTES],
+                            "key": "held by the launcher's model proxy only (never in the sandbox)"}} if pi else
+                           {"network": "egress-proxy", "egress_allow": llm["egress"]}),
+                        "argv": "sandbox/bwrap.json",
                         "why_one_layer": "AppArmor here: no bwrap inside another sandbox (module docstring)"},
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
-                       "health_start": r._call("health").get("loop")},
+                       "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
+            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs"]),
+                            "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs"])},
             "arms_start": state, "limits": {"wall_s": a.wall_h * 3600, "memory_gb": a.mem_cap_gb,
                                             "process_memory_gb": a.mem_cap_process_gb},
             "state": "starting", "started_utc": ar.utc(t_start), "ended_utc": None, "notes": []}
@@ -1177,8 +1496,12 @@ def main():
     try:
         # ---- the sockets the sandbox reaches, the egress proxy, the scene before the agent
         forwards = [Forward(f"{tmp}/sock/robot.sock", *tcp(a.robot)), Forward(f"{tmp}/sock/cameras.sock", *tcp(cam_addr))]
-        proxy = ar.EgressProxy(f"{tmp}/egress/proxy.sock", password, llm["egress"],
-                               os.path.join(run, "codex", "egress.jsonl"))
+        if pi:                                           # the key stays in this process: the model proxy adds it
+            proxy = ar.ModelProxy(f"{tmp}/egress/model.sock", a.endpoint, key, a.tag, password, None,
+                                  os.path.join(run, "pi", "requests.jsonl"), os.path.join(run, "pi", "first-request.json"))
+        else:
+            proxy = ar.EgressProxy(f"{tmp}/egress/proxy.sock", password, llm["egress"],
+                                   os.path.join(run, "codex", "egress.jsonl"))
         models = ar.model_files(desc)
         meta["sandbox"]["model_files"] = models
         if state["parked"] and not a.keep_park:
@@ -1205,8 +1528,10 @@ def main():
                 notes.append("the camera recordings did not start (logs/streams.log)")
         if push:
             os.makedirs(os.path.join(ws, ".robot", "events"), exist_ok=True)
-        argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, a.agent == "standin",
-                            cams_dir, events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered)
+        argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
+                            a.agent in ("standin", "pi-standin"), cams_dir,
+                            events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
+                            prune=(a.prune_images, a.prune_keep))
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -1228,19 +1553,28 @@ def main():
         with open(os.path.join(ws, "AGENTS.md"), "w") as f:
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                              playbook=a.playbook))
+                              playbook=a.playbook, pi=pi))
+        meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
+                             "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md"))}
         for gd in (None, history):
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
             ar.git(ws, "add", "AGENTS.md", git_dir=gd)
             ar.git(ws, "commit", "-q", "-m", "episode start", git_dir=gd)
-        meta.update(state="running", agent_started_utc=ar.utc(t_agent))
+        meta.update(state="running", agent_started_utc=ar.utc(t_agent), agent_started_wall=round(t_agent, 3))
         ar.write_json(meta_path, meta)
+        side = "pi" if pi else "codex"
         events = None if steer else open(os.path.join(
-            run, "codex", "prompt-input.json" if a.agent == "prompt-input" else "events.jsonl"), "w")
-        stderr = open(os.path.join(run, "codex", "stderr.log"), "w")
+            run, side, "prompt-input.json" if a.agent == "prompt-input" else "events.jsonl"), "w")
+        stderr = open(os.path.join(run, side, "stderr.log"), "w")
         agent = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=stderr,
                                  stdin=subprocess.PIPE if steer else subprocess.DEVNULL,
-                                 pass_fds=(stop_r, host_log), start_new_session=True)
+                                 pass_fds=(stop_r, host_log), start_new_session=True,
+                                 # bwrap's PID 1 keeps the environment bwrap started with, readable in the sandbox
+                                 # (/proc/1/environ): this launcher's must not be it (agent_run.py's Pi path)
+                                 **({"env": {}} if pi else {}))
+        if pi:                                           # the key in no sandbox process (every 30 s, and at the end)
+            audit = {"scans": 0, "pids": set(), "read": 0, "unreadable": 0, "hits": []}
+            secret, next_scan = key.encode(), 0.0
         watchdog = ar.MemoryWatchdog(agent.pid, a.mem_cap_process_gb, a.mem_cap_gb,
                                      os.path.join(run, "logs", "memory.jsonl"), notes, t_agent)
         os.close(stop_r)
@@ -1268,7 +1602,13 @@ def main():
                 elif ev.get("type") in ("turn.failed", "error"):
                     stats["errors"].append(ev.get("error") or ev.get("message"))
         driver = action_events = None
-        if steer:                                        # the driver reads the app-server; its stats are these
+        if steer and pi:                                 # the driver speaks Pi's RPC; its stats are these
+            driver = PiDriver(agent, os.path.join(run, "pi", "driver.jsonl"), os.path.join(run, "pi", "rpc.jsonl"),
+                              inbox, a.prompt, ar.WS, a.linger_s)
+            stats = driver.stats
+            driver.start()
+            reader = None
+        elif steer:                                      # the driver reads the app-server; its stats are these
             driver = CodexDriver(agent, os.path.join(run, "codex", "events.jsonl"),
                                  os.path.join(run, "codex", "app-server.jsonl"), inbox, a.prompt, ar.WS, a.linger_s,
                                  codex_home=os.path.join(run, "codex", "home"), prune_after=a.prune_images,
@@ -1311,6 +1651,9 @@ def main():
             if stopping.is_set():
                 end_reason = "interrupted"
                 break
+            if pi and time.time() >= next_scan:
+                ar.scan_processes(agent.pid, secret, audit)
+                next_scan = time.time() + (2 if a.agent == "pi-standin" else 30)
             if time.time() >= next_ping:                 # robotd still there?
                 try:
                     r._call("ping")
@@ -1344,14 +1687,30 @@ def main():
         if a.agent == "prompt-input":
             ar.write_prompt_md(os.path.join(run, "codex", "prompt-input.json"))
         t_end = time.time()
-        meta.update(agent_ended_utc=ar.utc(t_end), agent_wall_s=round(t_end - t_agent, 1), end_reason=end_reason,
-                    agent_exit_code=rc, codex_thread_id=stats["thread_id"], codex_events=stats["events"],
-                    codex_turns=stats["turns"], codex_usage=stats["usage"], codex_errors=stats["errors"][:20],
-                    **({"operator_messages": stats["operator_messages"], "codex_compactions": stats["compactions"],
-                        "program_events": stats.get("program_events", []), "codex_threads": stats.get("threads", []),
-                        "codex_prunes": stats.get("prunes", []),
-                        "action_pushes": action_events.log if action_events is not None else None}
-                       if driver is not None else {}))
+        if pi:
+            meta.update(agent_ended_utc=ar.utc(t_end), agent_wall_s=round(t_end - t_agent, 1), end_reason=end_reason,
+                        agent_exit_code=rc, pi_events=stats["events"], pi_errors=stats["errors"][:20],
+                        **({"pi_session_id": stats["thread_id"], "pi_runs": stats["turns"],
+                            "pi_model_calls": stats["model_calls"], "pi_usage": stats["usage"],
+                            "pi_stop_reasons": stats["stop_reasons"], "pi_retries": stats["retries"],
+                            "pi_compactions": stats["compactions"],
+                            "pi_driver": {k: stats[k] for k in ("pulls", "nudges", "returned", "duplicates",
+                                                                "requests", "undelivered")},
+                            "operator_messages": stats["operator_messages"],
+                            "program_events": stats["program_events"],
+                            "action_pushes": action_events.log if action_events is not None else None,
+                            "deliveries": delivery_summary(stats["operator_messages"] + stats["program_events"],
+                                                           action_events.log if action_events is not None else [])}
+                           if driver is not None else {}))
+        else:
+            meta.update(agent_ended_utc=ar.utc(t_end), agent_wall_s=round(t_end - t_agent, 1), end_reason=end_reason,
+                        agent_exit_code=rc, codex_thread_id=stats["thread_id"], codex_events=stats["events"],
+                        codex_turns=stats["turns"], codex_usage=stats["usage"], codex_errors=stats["errors"][:20],
+                        **({"operator_messages": stats["operator_messages"], "codex_compactions": stats["compactions"],
+                            "program_events": stats.get("program_events", []), "codex_threads": stats.get("threads", []),
+                            "codex_prunes": stats.get("prunes", []),
+                            "action_pushes": action_events.log if action_events is not None else None}
+                           if driver is not None else {}))
     except Exception as e:                               # noqa: BLE001 -- still park, check and record
         import traceback
         traceback.print_exc()
@@ -1372,7 +1731,8 @@ def main():
                 raise StopIteration                      # no park, no camera check: the simulation judged it
             rr = robot.connect(a.robot, name="agent_run_real/end")    # fresh: the episode's may be mid-reply
             # the stand-in and prompt-input send no robot command: nothing to park
-            meta["park_end"] = (park(rr, notes) if t_agent is not None and a.agent == "codex" and not a.keep_park
+            meta["park_end"] = (park(rr, notes) if t_agent is not None and a.agent in ("codex", "pi")
+                                and not a.keep_park
                                 else None)
             time.sleep(1.0)
             after = task.measure(rr, towel)
@@ -1416,8 +1776,11 @@ def main():
         except OSError as e:
             notes.append(f"keeping the sandbox's /tmp failed: {e!r}")
         shutil.rmtree(tmp, ignore_errors=True)
+        if pi:
+            pi_evidence(run, meta, proxy, t_agent or t_start, audit if agent is not None else None,
+                        key.encode(), notes)
         finished = (verdict or {}).get("finished")
-        if a.agent == "codex" and not finished:
+        if a.agent in ("codex", "pi") and not finished:
             notes.append("the agent never called r.finish()")
         meta.update(state="done", ended_utc=ar.utc(), wall_s=round(time.time() - t_start, 1), finished=finished,
                     check=(verdict or {}).get("check"), **({"verdict": (verdict or {}).get("verdict")} if a.sim else {}))
