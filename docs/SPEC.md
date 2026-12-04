@@ -38,13 +38,20 @@ What is taken from ORA is leaf code and facts only (6, "Rule").
 **The default configuration, from what was measured.** Pi with DeepSeek-V4.1-Flash-1017 on B200, run with:
 - `--pi-discipline` (default on): `docs/agent/DISCIPLINE.md`, 1 KB, a general way of working with no task knowledge;
 - the full manual at the top of AGENTS.md;
+- no sampling temperature in the request, so the server's default applies, as Codex's requests leave it (the B200
+  profile's setting since 2026-12-04; `--temperature 0` gives the old shape);
+- `--context vnext` (the default for `--agent pi` since 2026-12-04): ORA's Context vNext;
 - `--attach-views`;
 - `--vision`: ORA's SAM3 and Contact-GraspNet through their APIs;
 - continuous camera video, served by camerad, which is the default in simulation;
 - `--pipelined`.
 
-`--planner` is available but off: no episode called the planner. `--context vnext` is available but off: it is
-not needed at the request sizes measured so far.
+`--planner` is available but off: no episode called the planner. The branch `planner-refcode` (`c9fed6b`,
+`5475845`), which puts PLANNER.md and the examples' code in AGENTS.md (+38 KB), is not merged: its example 05 is a
+bowl-stacking recipe (bowl measurement, wall grasp, place offsets), and in a `stack_bowls` prompt that is expert code
+for the evaluated task. `main`'s example 05 is a bowl example too; it is made task-neutral before any `--planner`
+measurement. `--pi-codex-rules` stays as an option, off: it did not beat the server temperature alone, and its runs
+replay from their recorded files.
 
 **Evidence** (`stack_bowls`, realtime simulation, single runs per seed, so these are spreads rather than means):
 
@@ -55,21 +62,33 @@ not needed at the request sizes measured so far.
 | Pi with the discipline, manual with the gripper facts and the queue example (`1c5604b`) | 0-2 | 0/3 | rubric 1.0, 0.75, 0.75. s0 stacked but left the arms out; s1 and s2 left a bowl perched on a rim, 20 mm high |
 | upstream Codex 0.165 harness on the same model | 0-4 | 5/5 | reference only; this repository stays on Pi |
 | Pi with the discipline and the manual moved to disk (C) | 0 | 1/1 | 6× the tokens of B, 79 calls |
+| `def`: discipline, vision, attach-views, temperature 0 | 0-4 | 3/5 | task median 234 s, longest 731 s |
+| `vnx`: `def` with `--context vnext` | 0-4 | 2/5 | median 293 s |
+| `tmp`: `def` with the server's temperature | 0-4 | 4/5 | median 172 s; s4 ran 1326 s, 129 calls |
+| `cxt`: `tmp` with `--pi-codex-rules` | 0-4 | 3/5 | median 184 s |
+| `vxt`: `tmp` with `--context vnext` (the default above) | 0-4 | 5/5 | median 160 s, longest 174 s; 95-98% of prompt tokens cached |
 
 **What the runs showed:**
 - The gap was the harness's base prompt, not the simulation or the model. Pi's own system prompt is 2.7 KB of
   coding-assistant text; Codex's is about 14 KB. The 1 KB discipline closes most of the difference.
+- The sampling temperature is the other part: at the server's default 12 of 15 runs succeeded, at 0.0 5 of 10. Codex
+  sends none.
+- Context vNext does not lower the request size at these lengths (25-43 calls, prompts up to about 100k tokens with
+  the baseline's image pruning); it keeps the prefix, so fewer tokens are prefilled uncached (median 52k against 77k
+  per run). Its success difference to `tmp` (5/5 against 4/5) is within the spread.
 - No configuration produced overlap through the queue. Every model, DeepSeek and Astra, in every harness, either
   blocks or starts an action and then waits; `--playbook` does not change that (decision-point replay, 216
-  samples). Speed came from fewer retries, not from overlap.
+  samples). Speed came from fewer retries, not from overlap. Model calls fill about 73% of the task's wall time;
+  the arms move 33-53% of it.
 - The failures left are placement precision (a bowl perched on a rim) and finishing details (arms not returned).
   These are task competence, not harness defects.
 
 **Open, in this order:**
-1. More seeds on the default configuration, 3-4 runs in parallel (only the success rate is compared, not times).
-2. Whether the `a.wait()`-raises arm (section 5) gets overlap without the escape routes, once the success rate is
-   stable.
-3. The real cell (section 5, Phase 4).
+1. What the server's default sampling is on B200 (SGLang's sampling defaults or the model's generation config), so
+   the setting is known and recorded rather than implied.
+2. More seeds on the default configuration (5-9), 3-4 runs in parallel (only the success rate is compared).
+3. Whether the `a.wait()`-raises arm (section 5) gets overlap without the escape routes.
+4. The real cell (section 5, Phase 4).
 
 ## 1. Why a new baseline
 
