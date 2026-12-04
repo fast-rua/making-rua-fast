@@ -71,6 +71,8 @@ IK_MEMORY_POS_M, IK_MEMORY_ROT_RAD = 0.01, 0.1   # ... a later target this close
 IK_MEMORY_SEEDS = 3              #   at most this many of their joints as seeds (nearest first) ...
 IK_MEMORY_BETTER_S = 0.5         # ... and takes one over a solve that reached when it is this much quicker to go to
 IK_SAME_M, IK_SAME_RAD = 1e-5, 1e-4   # after=: a target this close to a remembered one is that solution
+IK_TARGET_BUDGET_S = 0.5         # one target's IK (seeds, remembered seeds, polish): no new seed starts after this
+REACHABLE_BUDGET_S = 3.0         # one reachable request: targets not started by then are answered "not tried"
 DRY_RUN_STEP_M, DRY_RUN_STEP_RAD = 0.01, 0.05   # a dry run checks a Cartesian path every 1 cm / 3 deg
 START_TOL_RAD = 0.01             # a joint path's first point this close to the current joints is its start
 AUTO_RAMP = 1.875                # a path given without times: its first and last legs, from and to rest, take this
@@ -658,12 +660,23 @@ class Controller:
         gripper_floor, IK, the arms' separation with the other arm where it is commanded now and where its running
         move ends, a line's unreachable stretch); ok only when why is None. after= (see _start_from): check as from
         where the queue will have put the arms instead: IK seeded there, and an arm it names checked for separation
-        there (only there)."""
+        there (only there). Targets not started within REACHABLE_BUDGET_S are answered ok False, tried False, why
+        "not tried: ...", error_m None (q, T: the arm's start)."""
         if after:
             with self.plan_lock:
                 q_start = self._start_from(after)
-        out = []
-        for T in targets:
+        out, end = [], time.perf_counter() + REACHABLE_BUDGET_S
+        for k, T in enumerate(targets):
+            if k and time.perf_counter() > end:             # the request's budget: the rest are not tried
+                with self.plan_lock:
+                    q = self._arm(self.q_ref if not after else q_start, ee)
+                    r = self._solution(ee, q, False, float("nan"), None if tcp is None else _T(tcp))
+                r["error_m"] = None
+                r["why"] = (f"not tried: this request's IK budget ({REACHABLE_BUDGET_S:g} s) ran out after {k} of "
+                            f"{len(targets)} targets; ask again for the rest")
+                r["tried"] = False
+                out.extend(dict(r) for _ in targets[k:])
+                break
             spec = {"op": "move_to", "ee": ee, "target": T, "tcp": tcp, "free": free, "line": bool(line)}
             cmd = Command(spec, *self._groups_of(spec))
             if after:
@@ -780,6 +793,22 @@ class Controller:
         reaches, a polish from the closest miss. A solution that reaches is remembered unless remember is False (a
         path's points: they would push out the goals checked) (kin_plan, under plan_lock).
         Whichever is chosen, the caller's fence, gripper_floor and separation checks apply to it as to any."""
+        miss = self.kin_plan.reach_miss(arm, T, tcp)
+        if miss > 0.0:                                   # beyond the arm's longest stretch: no solve can reach it
+            names = self.kin_plan.arm_joints[arm]
+            lo = np.array([self.kin_plan.limits[n][0] for n in names])
+            hi = np.array([self.kin_plan.limits[n][1] for n in names])
+            return np.clip(np.asarray(q0, float), lo, hi), False, miss
+        kin, own = self.kin_plan, self.kin_plan.deadline is None
+        if own:
+            kin.deadline = time.perf_counter() + IK_TARGET_BUDGET_S
+        try:
+            return self._ik_free_solve(arm, T, q0, tcp, free, remember)
+        finally:
+            if own:
+                kin.deadline = None
+
+    def _ik_free_solve(self, arm, T, q0, tcp, free, remember):
         best = self._ik_solve(arm, T, q0, tcp, free)
         cands = [c for q in self._remembered(arm, T, tcp, free) for c in self._ik_seeded(arm, T, q, tcp, free)]
         ok = [c for c in cands if c[1]]
@@ -1281,6 +1310,11 @@ class Controller:
             cmd.ik_goal = {}
             for a, T in targets.items():
                 q0 = self._arm(self.q_ref if cmd.q_start is None else cmd.q_start, a)
+                miss = self.kin_plan.reach_miss(a, T, cmd.tcp[a])
+                if miss > 0.0:
+                    cmd.ik_miss = self._ik_free(a, T, q0, cmd.tcp[a], free)
+                    raise InvalidCommand(f"{a}: target unreachable (beyond the arm's reach by at least "
+                                         f"{miss * 1000:.1f} mm)")
                 q, ok, err = self._ik_free(a, T, q0, cmd.tcp[a], free)
                 if not ok:
                     cmd.ik_miss = (q, ok, err)

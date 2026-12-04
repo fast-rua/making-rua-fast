@@ -531,7 +531,8 @@ class Robot:
         it: joint values, a 4x4 TCP pose, or {"target": T, "tcp": .., "free": ..} as that move was given
         (kernel.planned_end() collects them). IK starts from there, and the other arm, if named, is checked for
         separation there instead of where it is now. What these checks solve robotd remembers, and the move tries
-        it when its own solve (from where the arm is when it starts) misses."""
+        it when its own solve (from where the arm is when it starts) misses. Targets not started within the request's
+        IK budget (3 s) come back ok False, tried False, why 'not tried: ...': ask again for those."""
         out = self._call("reachable", ee=ee, targets=[asarray(T).tolist() for T in targets],
                          tcp=None if tcp is None else asarray(tcp).tolist(), free=free, line=bool(line),
                          after=_after(after))
