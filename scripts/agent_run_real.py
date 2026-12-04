@@ -79,6 +79,14 @@ agent's clock starts, on this station's URDF and base poses; the sandbox reaches
 worker's log and the robot file beside it). The agent gets planner/ (ORA's curobo_client.py with its transport,
 ORA's open_timing behind planner/timing.py, the examples from ORA's tutorial) and docs/PLANNER.md, read-only, and
 AGENTS.md gets PLANNER.md after the manual. meta.json's planner records the service and a summary of its calls.
+--vision gives the agent ORA's perception (`import vision`, docs/VISION.md): `vision.ground`, `vision.segment` and
+`vision.grasps`, plain functions on frames that return numpy. scripts/vision_proxy.py serves them on a unix socket in
+the sockets' directory (VISION_ADDR, mode 0600), outside the sandbox, under ORA's interpreter (--vision-python): ORA's
+SAM3 and Contact-GraspNet clients bound by ORA's readiness report (--vision-report) and ORA's leaf computations (mask
+measurement and selection, grasp admission and compilation) from the pinned ORA, which stays outside the sandbox. The
+sandbox gets vision/ (standard library and numpy) and docs/VISION.md, and still no network: the services' ports are
+not reachable from it. RUN/vision/calls.jsonl logs every call (digests, latency); meta.json's "vision" has the proxy's
+readiness record and, at the end, the calls in numbers.
 
 RUNS/<tag>/ is agent_run.py's (meta.json, verdict.json, workspace/, workspace.git/, codex/, sandbox/, logs/), plus
 witness/, before.json and the video. At the end, scripts/run_log.py makes it the episode's complete log: robotd/ gets
@@ -204,7 +212,29 @@ REAL_CELL = os.path.join(ROOT, "docs", "REAL_CELL.md")    # the cell's descripti
 PLAYBOOK = os.path.join(ROOT, "docs", "AGENT_PLAYBOOK.md")
 PLANNER_MD = os.path.join(ROOT, "docs", "PLANNER.md")      # --planner: after the manual in AGENTS.md
 PLANNER_CODE = ["planner", "docs/PLANNER.md"]             # --planner: bound read-only beside the robot client
-PLANNER_SOCK = "planner.sock"                             # --planner: in the sandbox's socket directory  # --playbook: the worked guide, before the cell's description
+PLANNER_SOCK = "planner.sock"                             # --planner: in the sandbox's socket directory
+VISION_MD = os.path.join(ROOT, "docs", "VISION.md")      # --vision: the vision manual, copied after the robot manual
+VISION_CODE = ["vision", "docs/VISION.md"]               # --vision: bound into the sandbox with the robot client
+
+
+def VISION_AGENTS_MD(sim: str | None) -> list:
+    """--vision: in place of agents_md's lines on the code and the sockets, the same with vision (the template's
+    vision spans kept): the vision manual copied below, the code to read, the vision socket."""
+    code = ar.CODE
+    return [
+        (f"Its manual is `{code}/docs/VISION.md`.", f"Its manual, `{code}/docs/VISION.md`, is copied at the end of this\n"
+         "  file."),
+        ("(`MANUAL.md` is the robot manual, copied below; `VISION.md` the vision\n  manual)",
+         ("(`MANUAL.md` is the robot manual and `VISION.md` the vision manual; both are copied below).\n" if sim else
+          "(`REAL_CELL.md` describes this cell, `MANUAL.md` the robot and `VISION.md` the vision tools; all three are\n"
+          "  copied below).\n") +
+         f"- **Before you start,** read all of the code in `{code}`, every file in `robot/`, `robotd/core/` and\n"
+         "  `vision/`: the descriptions below summarise it, and the code says exactly what each call does and what it\n"
+         "  gives back"),
+        ("your programs can connect only to the robot socket and the vision socket.",
+         "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
+         "`r.cameras()`) and the vision socket."),
+    ]
 # Advice on how to work, in the prompt only with --advice (the 2026-11-05 episodes had it; the default is facts).
 REAL_WORK = """# Working on the real robot
 
@@ -638,7 +668,7 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
-              planner: bool = False) -> str:
+              planner: bool = False, vision: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -653,9 +683,15 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     (PI_ATTACH_VIEWS_MD); 0, the default: the text is as without it.
 
     planner (--planner): the planner's socket in the sockets line and docs/PLANNER.md after the manual; without it the
-    text is as it was before --planner existed (tests/test_planner_launcher.py)."""
+    text is as it was before --planner existed (tests/test_planner_launcher.py).
+
+    vision (--vision): the template's vision spans kept, their lines fitted to this cell's (VISION_AGENTS_MD), and
+    docs/VISION.md after the robot manual; without it AGENTS.md is as it was before vision existed
+    (tests/test_agents_md.py)."""
+
     clock = sim or "realtime"
-    text = ar.render_agents_md(instruction, False, wall_h, started, None, clock, memory, pi=pi)
+    text = ar.render_agents_md(instruction, vision, wall_h, started, None, clock, memory, pi=pi,
+                               appendix=open(VISION_MD).read() if vision else None)
     world = ar.WORLD[clock]
     assert world in text
     if not sim:
@@ -676,21 +712,23 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
         j = text.index("- **Ending:**")
         text = text[:j] + PROGRAM_MESSAGES + (ACTION_MESSAGES.replace("started with `kernel.start`", "queued") if staggered
                                               else ACTION_MESSAGES if push else "") + text[j:]
-    text, n = re.subn(r"- \*\*Pythons\*\*.*?  - None of them has Pinocchio or Open3D\.\n",
-                      REAL_PYTHONS.replace("{code}", ar.CODE).replace("{python}", f"{ar.ROBOT_VENV}/bin/python"),
-                      text, flags=re.S)
+    pythons = REAL_PYTHONS.replace("{code}", ar.CODE).replace("{python}", f"{ar.ROBOT_VENV}/bin/python")
+    if vision:
+        pythons = pythons.replace("so it can `import robot`)", "so it can `import robot` and `import vision`)")
+    text, n = re.subn(r"- \*\*Pythons\*\*.*?  - None of them has Pinocchio or Open3D\.\n", pythons, text, flags=re.S)
     assert n == 1, "the Pythons paragraph of AGENTS.md.template changed"
     for old, new in (
             ("- **No GPU:** your programs see none; torch and JAX run on the CPU, and cuRobo cannot run.",
              "- **No GPU.**"),
-            ("(`MANUAL.md` is the robot manual, copied below)",
-             ("(`MANUAL.md` is the robot manual, copied below).\n" if sim else
-              "(`REAL_CELL.md` describes this cell and `MANUAL.md` the robot; both are copied below).\n") +
-             "- **Before you start,** read all of the code in `/opt/robot-api`, every file in `robot/` and `robotd/core/`:\n"
-             "  the descriptions below summarise it, and the code says exactly what each call does and what it gives back"),
-            ("your programs can connect only to the robot socket.",
-             "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
-             "`r.cameras()`)."),):
+            *(VISION_AGENTS_MD(sim) if vision else (
+                ("(`MANUAL.md` is the robot manual, copied below)",
+                 ("(`MANUAL.md` is the robot manual, copied below).\n" if sim else
+                  "(`REAL_CELL.md` describes this cell and `MANUAL.md` the robot; both are copied below).\n") +
+                 "- **Before you start,** read all of the code in `/opt/robot-api`, every file in `robot/` and `robotd/core/`:\n"
+                 "  the descriptions below summarise it, and the code says exactly what each call does and what it gives back"),
+                ("your programs can connect only to the robot socket.",
+                 "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
+                 "`r.cameras()`)."),))):
         assert old in text, old
         text = text.replace(old, new)
     if pi:
@@ -703,11 +741,12 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
             assert text.count(old) == 1, old
             text = text.replace(old, new.replace("{n}", str(attach_views)))
         assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
-    if planner:
-        old = "the robot's two sockets (the driver, and the cameras\n  behind `r.cameras()`)."
-        assert old in text, old
-        text = text.replace(old, "the robot's two sockets (the driver, and the cameras\n  behind `r.cameras()`) "
-                                 "and the planner's (`planner.connect()`, docs/PLANNER.md).")
+    if planner:                                           # after vision's line, when both are on
+        sockets = "the robot's two sockets (the driver, and the cameras\n  behind `r.cameras()`)"
+        old = next((o for o in (sockets + " and the vision socket.", sockets + ".") if o in text), None)
+        assert old is not None, sockets
+        text = text.replace(old, old[:-1] + (", " if old.endswith("vision socket.") else " ") +
+                            "and the planner's (`planner.connect()`, docs/PLANNER.md).")
         text = text.rstrip("\n") + "\n\n" + open(PLANNER_MD).read().strip() + "\n"
     return text
 
@@ -729,7 +768,8 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
-                 pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, planner: bool = False) -> list:
+                 pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, planner: bool = False,
+                 vision: bool = False) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
@@ -775,6 +815,8 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
             break
     i = a.index("--clearenv")
     extra = ["--setenv", "ROBOT_CAMERA_ADDR", f"unix:{ar.SOCKS}/cameras.sock"]
+    if vision:                                           # the vision proxy's socket, in the sockets' directory
+        extra += ["--setenv", "VISION_ADDR", f"unix:{ar.SOCKS}/vision.sock"]
     binds = (["--ro-bind", os.path.join(ar.HERE, "standin_real.sh"), f"{ar.HARNESS}/standin_real.sh"]
              if standin else [])
     ff = ffmpeg_exe()
@@ -1042,6 +1084,97 @@ def stop_sim_robotd(proc, ctl: str, notes: list | None):
         except subprocess.TimeoutExpired:
             proc.kill()
     shutil.rmtree(ctl, ignore_errors=True)
+
+
+def vision_report(path: str | None) -> str:
+    """--vision-report: ORA's readiness report (`ora services qualify`), or a directory of them (the newest)."""
+    if not path:
+        raise SystemExit("--vision needs ORA's perception readiness report: --vision-report or $ORA_SERVICE_REPORT")
+    path = os.path.abspath(os.path.expanduser(path))
+    if os.path.isdir(path):
+        found = sorted(glob.glob(os.path.join(path, "*.json")), key=os.path.getmtime)
+        if not found:
+            raise SystemExit(f"--vision-report: no report in {path}")
+        path = found[-1]
+    if not os.path.isfile(path):
+        raise SystemExit(f"--vision-report: {path} does not exist")
+    return path
+
+
+def start_vision(python: str, report: str, run: str, tmp: str, timeout_s: float = 120.0):
+    """--vision: scripts/vision_proxy.py under ORA's interpreter, outside the sandbox, serving TMP/sock/vision.sock
+    (bound into the sandbox with the robot's sockets) and recording into RUN/vision/. ORA_SAM_PORT and ORA_GRASP_PORT
+    (ORA's settings, which its binding checks against the report) default to the report's endpoints. Returns (process,
+    what its ready file says) once the services answered; RuntimeError if it does not come up."""
+    import atexit
+    rec = json.load(open(report))
+    env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1",
+               ORA_PIN=os.environ.get("ORA_PIN") or os.path.join(REAL, "ora-pin"))
+    for name, var in (("segmentation", "ORA_SAM_PORT"), ("grasp_proposals", "ORA_GRASP_PORT")):
+        if not env.get(var):
+            env[var] = str(int(rec["services"][name]["endpoint"].rsplit(":", 1)[1]))
+    os.makedirs(os.path.join(run, "vision"), exist_ok=True)
+    ready = os.path.join(run, "vision", "ready.json")
+    argv = [python, "-u", os.path.join(ROOT, "scripts", "vision_proxy.py"), "--socket", f"{tmp}/sock/vision.sock",
+            "--root", os.path.join(run, "vision"), "--report", report, "--ready-file", ready]
+    proc = subprocess.Popen(argv, env=env, cwd=ROOT, stdout=open(os.path.join(run, "logs", "vision-proxy.log"), "w"),
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    proc.argv = argv
+    atexit.register(stop_vision, proc, None)
+    t0 = time.time()
+    while not os.path.exists(ready):
+        if proc.poll() is not None:
+            raise RuntimeError(f"the vision proxy exited ({proc.returncode}): see {run}/logs/vision-proxy.log")
+        if time.time() - t0 > timeout_s:
+            stop_vision(proc, None)
+            raise RuntimeError(f"the vision proxy was not ready after {timeout_s:g} s: see {run}/logs/vision-proxy.log")
+        time.sleep(0.1)
+    info = json.load(open(ready))
+    info.update(ports={v: env[v] for v in ("ORA_SAM_PORT", "ORA_GRASP_PORT")}, ready_s=round(time.time() - t0, 2))
+    return proc, info
+
+
+def stop_vision(proc, notes: list | None):
+    if proc is None or proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(10)
+        if notes is not None:
+            notes.append("the vision proxy did not stop on SIGTERM: killed")
+
+
+def vision_summary(path: str) -> dict:
+    """RUN/vision/calls.jsonl in numbers: calls per function, failures, latency (the proxy's whole call and the service's
+    round trip as ORA's client measured it), and how many came from kernel actions (threads named action-*)."""
+    rows = []
+    if os.path.exists(path):
+        for line in open(path):
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+
+    def dist(xs):
+        xs = sorted(x for x in xs if isinstance(x, (int, float)))
+        return {"n": len(xs), "median": xs[len(xs) // 2] if xs else None,
+                "p90": xs[min(len(xs) - 1, int(0.9 * len(xs)))] if xs else None, "max": xs[-1] if xs else None}
+    out = {"messages": len(rows), "by": {}}
+    for r in rows:
+        key = r.get("op") or "?"
+        b = out["by"].setdefault(key, {"calls": 0, "failed": 0, "from_actions": 0, "dur_ms": [], "service_ms": []})
+        b["calls"] += 1
+        b["failed"] += 0 if r.get("ok") else 1
+        b["from_actions"] += 1 if str(r.get("thread") or "").startswith("action-") else 0
+        b["dur_ms"].append(r.get("dur_ms"))
+        b["service_ms"].append(((r.get("service") or {}).get("latency_ms") or {}).get("roundtrip"))
+    for b in out["by"].values():
+        b["dur_ms"], b["service_ms"] = dist(b["dur_ms"]), dist(b["service_ms"])
+    out["errors"] = [{k: r.get(k) for k in ("t", "op", "error")} for r in rows if not r.get("ok")][:10]
+    return out
 
 
 def ffmpeg_exe() -> str | None:
@@ -1372,6 +1505,15 @@ def main():
                     help="ORA's cuRobo V2 planner service for the agent (scripts/planner_service.py, docs/PLANNER.md): "
                          "started outside the sandbox, reached through one socket, every call logged in "
                          "RUN/planner/calls.jsonl")
+    ap.add_argument("--vision", action="store_true",
+                    help="ORA's perception for the agent (`import vision`, docs/VISION.md): vision.ground, "
+                         "vision.segment and vision.grasps, run by scripts/vision_proxy.py outside the sandbox with "
+                         "ORA's SAM3 and Contact-GraspNet clients and ORA's own mask and grasp code")
+    ap.add_argument("--vision-python", default=os.environ.get("ORA_PYTHON"),
+                    help="--vision: ORA's interpreter, for the proxy (default $ORA_PYTHON)")
+    ap.add_argument("--vision-report", default=os.environ.get("ORA_SERVICE_REPORT"),
+                    help="--vision: ORA's perception readiness report, or a directory of them, the newest used "
+                         "(default $ORA_SERVICE_REPORT)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1428,7 +1570,7 @@ def main():
     if a.print:
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                        playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner))
+                        playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1446,6 +1588,12 @@ def main():
                  f"{ar.CODEX_PKG}/bin/codex login --device-auth")
     if not os.path.exists(BWRAP):
         ap.error(f"{BWRAP} is missing")
+    report = None
+    if a.vision:
+        if not a.vision_python or not os.access(os.path.expanduser(a.vision_python), os.X_OK):
+            ap.error("--vision needs ORA's interpreter: --vision-python or $ORA_PYTHON")
+        a.vision_python = os.path.expanduser(a.vision_python)
+        report = vision_report(a.vision_report)
     key = models_reported = None
     if pi:
         if not os.path.exists(os.path.join(PI_MODULES, ar.PI_PACKAGE, "package.json")):
@@ -1489,7 +1637,8 @@ def main():
     for sub in ("sock", "egress", "host", "tmp"):
         os.makedirs(os.path.join(tmp, sub), mode=0o700)
     code = os.path.join(run, "sandbox", "robot-api")
-    for rel in ar.AGENT_CODE + ["docs/REAL_CELL.md"] + (PLANNER_CODE if a.planner else []):
+    for rel in (ar.AGENT_CODE + ["docs/REAL_CELL.md"] + (PLANNER_CODE if a.planner else [])
+                + (VISION_CODE if a.vision else [])):
         src, dst = os.path.join(ROOT, rel), os.path.join(code, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.isdir(src):
@@ -1519,7 +1668,8 @@ def main():
         open(ar.CODEX_AUTH, "w").close()
     stop_r, stop_w = os.pipe()
     steer = a.agent in ("codex", "pi") and not a.exec
-    hidden = HIDDEN + ([os.path.expanduser(a.key_file), os.path.dirname(os.path.expanduser(a.key_file))] if pi else [])
+    hidden = HIDDEN + ([os.path.expanduser(a.key_file), os.path.dirname(os.path.expanduser(a.key_file))] if pi else []) \
+        + ([os.environ.get("ORA_PIN") or os.path.join(REAL, "ora-pin"), report] if a.vision else [])
     inner = (["/bin/bash", f"{ar.HARNESS}/standin_real.sh", *HIDDEN, record or "/nonexistent"]
              if a.agent == "standin" else
              ["/bin/bash", f"{ar.HARNESS}/standin_pi.sh", f"{sim_ctl}/ctl/control.sock" if sim_ctl else "/nonexistent",
@@ -1563,10 +1713,13 @@ def main():
                         "why_one_layer": "AppArmor here: no bwrap inside another sandbox (module docstring)"},
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
                        "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
-            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["planner"] if a.planner else [])]),
+            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["planner"] if a.planner else []),
+                                                   *(["vision"] if a.vision else [])]),
                             "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
-                                                            *(["planner"] if a.planner else [])])},
+                                                            *(["planner"] if a.planner else []),
+                                                            *(["vision"] if a.vision else [])])},
             "planner": {"enabled": a.planner},
+            **({"vision": {"on": True, "python": a.vision_python, "report": report}} if a.vision else {}),
             "arms_start": state, "limits": {"wall_s": a.wall_h * 3600, "memory_gb": a.mem_cap_gb,
                                             "process_memory_gb": a.mem_cap_process_gb},
             "state": "starting", "started_utc": ar.utc(t_start), "ended_utc": None, "notes": []}
@@ -1575,7 +1728,7 @@ def main():
     print(f"run dir: {run}", flush=True)
 
     notes = meta["notes"]
-    agent = proxy = watchdog = witness = video = streams = t_agent = None
+    agent = proxy = watchdog = witness = video = streams = t_agent = vision = None
     planner_svc = planner_proxy = None
     forwards = []
     end_reason, rc = None, None
@@ -1606,6 +1759,10 @@ def main():
         else:
             proxy = ar.EgressProxy(f"{tmp}/egress/proxy.sock", password, llm["egress"],
                                    os.path.join(run, "codex", "egress.jsonl"))
+        if a.vision:                                     # ORA's perception tools, before the agent can call them
+            vision, info = start_vision(a.vision_python, report, run, tmp)
+            meta["vision"].update(argv=vision.argv, **info)
+            ar.write_json(meta_path, meta)
         models = ar.model_files(desc)
         meta["sandbox"]["model_files"] = models
         if state["parked"] and not a.keep_park:
@@ -1635,7 +1792,7 @@ def main():
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
                             a.agent in ("standin", "pi-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
-                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner)
+                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner, vision=a.vision)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -1657,7 +1814,7 @@ def main():
         with open(os.path.join(ws, "AGENTS.md"), "w") as f:
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                              playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner))
+                              playbook=a.playbook, pi=pi, attach_views=attach_views, planner=a.planner, vision=a.vision))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md"))}
         for gd in (None, history):
@@ -1867,6 +2024,9 @@ def main():
             planner_svc.stop()
         if proxy is not None:
             proxy.close()
+        if vision is not None:
+            stop_vision(vision, notes)
+            meta["vision"]["calls"] = vision_summary(os.path.join(run, "vision", "calls.jsonl"))
         if watchdog is not None:
             watchdog.close()
             meta["memory"] = watchdog.summary()
