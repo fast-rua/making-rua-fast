@@ -113,8 +113,8 @@ in robotd's process while a tick waited (`scripts/host/rt_robotd.py`).
 
 ### Phase 0 gate: continuous recording off
 
-The configuration for comparisons: `agent_run_real.py ... --streams-fps 0 --streams-depth-fps 0` (no continuous
-camera recording); the witness (`top` every 10 s; `front` too once the scene has it) and the agent's own grabs
+The configuration for comparisons until the camera process ("Recording on" below, which keeps the recording on):
+`agent_run_real.py ... --streams-fps 0 --streams-depth-fps 0` (no continuous camera recording); the witness (`top` every 10 s; `front` too once the scene has it) and the agent's own grabs
 stay. Three cameras: `front` is not on this branch (track C adds it). All measured under
 `flock $ROBOT_HOME/sim.lock heavy ...` (`$ROBOT_HOME/tmp/p0-host/gate.sh`, `gate2.sh`), 2026-12-03 21:30–21:42; the
 user journal shows no other job in `g1b`'s window.
@@ -206,7 +206,8 @@ commands below, `--cams` with `front` added; the witness grabs `top` and `front`
 **Against the Phase 0 exit criterion** (late ticks < 1 %, no resyncs): with the continuous recording on, late
 ticks are 9.5–12.6 %, with no resyncs. That is why comparisons run with it off (the gate figure above). Recording
 could come back from outside robotd's process, or by re-rendering from robotd's tick files after the episode
-(`scripts/render_run.py` does that for its replay video); neither is done here.
+(`scripts/render_run.py` does that for its replay video); neither is done here. The camera process ("Recording on"
+below) takes it out of robotd's process.
 
 Commands:
 
@@ -228,6 +229,75 @@ heavy bash -c 'python scripts/agent_run_real.py --sim pick_cube --agent standin 
 
 The episode runs also polled robotd's `health` every 2 s for its loop statistics (5 s windows).
 
+### Recording on: the cameras in a process of their own (camerad)
+
+Branch `sim-camerad`: the simulated station renders in a camera process of its own, as upstream's `camerad` serves
+the real cell's cameras. robotd is started with `--cameras ADDR --control-addr CTL` and names camerad in its
+description, so `r.cameras()`, the recordings, the witness, the timelapse and `robot.recording` fetch from camerad;
+`python -m robotd.camerad --sim --state CTL` builds the same scene with its own MuJoCo model and EGL context and, at
+each grab, reads the robot clock and the whole configuration (`camera_state`: every `qpos`, mocap bodies if any) from
+robotd's control socket, poses its model and renders with the backend's own code. robotd renders, encodes and
+writes no frame; what it does per grab is answer `camera_state` (median 7 µs under the physics lock, about 13 a
+second at these rates). `agent_run_real.py --sim` starts it by default (`--no-sim-camerad`: robotd renders, as
+before).
+
+Measured 2026-12-03 23:45–23:53 under `flock $ROBOT_HOME/sim.lock heavy` (the lock held by this batch throughout; load
+average 1.6–3.5 from other sessions), 60 s each: `stack_bowls` seed 0, four cameras (`front` included), the episode's
+camera load: the recording at its defaults (every camera's colour 6/s and RGB-D 3/s), the witness (`top` and
+`front` every 10 s), the timelapse (`top` and `front` every 0.5 s) and an agent's look every 5 s (every camera,
+RGB-D, timed). "Moving": both arms in 2 s moves the whole time. Late ticks and lateness from `rt_robotd.py`'s trace;
+resyncs from `timing.json`; CPU and peak RSS over the window; GPU memory the largest `nvidia-smi` sample.
+
+| Run | Rendered by | Arms | Late ticks | Lateness, all ticks p50 / p99 / max (ms) | Late ticks only p50 / p99 (ms) | Resyncs | robotd CPU, peak RSS | camerad CPU, peak RSS | GPU memory | A look (4 RGB-D): latency p50 / max | Frame age at delivery p50 / max |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `rd-idle` | robotd | idle | 2553 of 15044 (16.97 %) | 0 / 20.7 / 31.1 | 7.4 / 23.4 | 0 | 98.5 %, 632 MB | – | robotd 176 MiB | 113 / 159 ms | 108 / 124 ms |
+| `cd-idle` | camerad | idle | 6 of 15044 (0.04 %) | 0 / 0 / 1.7 | 0.6 / 1.7 | 0 | 16.4 %, 472 MB | 52.3 %, 533 MB | robotd 0, camerad 176 MiB | 99 / 168 ms | 96 / 128 ms |
+| `cd-idle-2` | camerad | idle | 4 of 15076 (0.03 %) | 0 / 0 / 2.1 | 2.0 / 2.1 | 0 | 16.6 %, 480 MB | 52.1 %, 526 MB | robotd 0, camerad 176 MiB | 118 / 174 ms | 108 / 128 ms |
+| `rd-move` | robotd | moving | 2831 of 15725 (18.00 %) | 0 / 22.3 / 35.4 | 8.2 / 26.9 | 0 | 99.1 %, 642 MB | – | robotd 176 MiB | 98 / 155 ms | 96 / 116 ms |
+| `cd-move` | camerad | moving | 0 of 15733 (0 %) | 0 / 0 / 0 | – | 0 | 18.2 %, 461 MB | 52.7 %, 524 MB | robotd 0, camerad 176 MiB | 103 / 164 ms | 104 / 132 ms |
+| `cd-move-2` | camerad | moving | 3 of 15742 (0.02 %) | 0 / 0 / 1.4 | 0.7 / 1.4 | 0 | 18.3 %, 475 MB | 51.8 %, 557 MB | robotd 0, camerad 176 MiB | 110 / 143 ms | 104 / 112 ms |
+| `off-idle` (reference: no camera load) | – | idle | 0 of 15013 (0 %) | 0 / 0 / 0 | – | 0 | 17.7 %, 477 MB | 0 %, 409 MB (idle) | robotd 0, camerad 176 MiB | – | – |
+
+**Goal met: with continuous video on, late ticks 0–0.04 % (at most 6 ticks a minute, none more than 2.1 ms late)
+and no resyncs, against 17.0–18.0 % (up to 35 ms late) when robotd renders.** The recordings kept their rates in
+every run (360 colour frames per camera and 180 RGB-D grabs in 60 s). robotd's CPU falls from a whole core
+(98.5–99.1 %) to 16–18 %, about what it spends with no camera load at all (17.7 %); camerad takes about half a core
+(52 %) and the 176 MiB EGL context robotd no longer has. robotd's peak RSS falls by 150–180 MB; camerad's is 520–560 MB. The robotd-rendered figures (17.0 % idle, 18.0 % moving) agree with track C's
+unlocked `on-4` (17.8 %, `tmp/c-bowls/rt/`).
+
+A look and the age of its frames are the same either way: a grab of all four cameras with depth takes about 100 ms
+(p50 98–118 ms, max 143–174 ms) and its frames are about 100 ms old when `r.cameras()` returns (the robot time then,
+from a `ping` plus the 4 ms the physics runs ahead of the control tick, minus the frames' `t`; 4 ms resolution).
+On the wall clock camerad reads the state just before it renders, so the age is the grab itself. With nothing
+else grabbing (one process, 20 grabs, medians; `breakdown.py` in `$ROBOT_HOME/tmp/cam/`), four cameras with
+depth take 9.0 ms to render, 25.0 ms to encode (`robot.rpc.dumps`, 12.4 MB) and 15.3 ms for the client to decode;
+in colour only 4.0, 10.5 and 6.6 ms (5.3 MB). That is about 50 of the 100 ms; the rest, not traced, is the 12 MB
+transfer and the look waiting in camerad for its one render thread and its interpreter, which the recording's
+grabs (about 13 a second) share.
+
+Where camerad's frames differ from robotd's own: depth, K, T and `t` are equal; colour is within the renderer's own
+repeatability (robotd rendering one state twice in one EGL context differs in up to 18 pixels by 1 of 255; camerad
+against robotd for the same state, the same: `tests/test_sim_camerad.py`). robotd's own render of its live state
+shows the body positions the last 2 ms physics step began with (MuJoCo computes positions before it integrates);
+camerad computes them from the state's `qpos`, so its frame is up to one physics step newer for the same `t`.
+
+The stand-in episode with camerad (`agent_run_real.py --sim stack_bowls --seed 0 --agent standin`, `cam-standin-01`,
+the default recording and the timelapse on): 2 late ticks of 3968 (max 1.6 ms), no resync; the agent's grabs, its
+pause's four cameras, the recording, the witness and the timelapse all came from camerad; inside the sandbox
+`camera_state` and `camera_scene` were refused on the robot socket and on the camera socket, and `meta.json`
+records `camera_state_served: false`.
+
+Commands (`$ROBOT_HOME/tmp/cam/rt/`, each under `flock $ROBOT_HOME/sim.lock heavy`):
+
+```bash
+LOAD="--scene stack_bowls --seed 0 --seconds 60 --streams --fps 6 --depth-fps 3 --witness-s 10 --timelapse-s 0.5 --look-s 5"
+python scripts/host/rt_load.py rd-idle $LOAD --idle               # robotd renders
+python scripts/host/rt_load.py rd-move $LOAD --both
+python scripts/host/rt_load.py cd-idle $LOAD --camerad --idle     # camerad renders
+python scripts/host/rt_load.py cd-move $LOAD --camerad --both
+python scripts/host/rt_load.py off-idle --scene stack_bowls --seed 0 --seconds 60 --camerad --idle
+```
+
 ## Memory and CPU of one lane
 
 One lane = one robotd + kernel + agent (spec 5). Peak RSS (`VmHWM`) and mean CPU of each process, realtime. With
@@ -239,6 +309,8 @@ end reports).
 |---|---|---|
 | robotd (simulated, realtime), recording off | 542–567 MB | 20–33 % |
 | robotd, the default recording on (3 cameras) | 585–587 MB | 64–67 % |
+| robotd, the recording on (4 cameras), camerad rendering (`cd-*` runs, "Recording on") | 461–480 MB | 16–18 % |
+| camerad (simulated, the same runs: recording, witness, timelapse, a look every 5 s) | 524–557 MB, 176 MiB GPU | 52 % |
 | `agent_run_real.py` (the launcher, its proxies, the witness) | 166 MB | 3 % (20 % with the recording on) |
 | `record_episode.py --streams` + 3 ffmpeg (recording on only) | 116 MB + 3 × 31 MB | 14–17 % + 3 × 3.5 % |
 | `robot.kernel` (the resident kernel) | 219 MB | 14 % while acting |
@@ -257,7 +329,7 @@ For the gate configuration (continuous recording off):
 |---|---|---|---|
 | Memory | ~1.1 GB measured (robotd 0.55 + launcher 0.17 + kernel 0.22 + Pi idle 0.14), plus Pi's session and the agent's programs (0.1–0.5 GB typical; capped at 4 GB) | 5.5–8.5 GiB available while the other sessions run, swap 2–4 GiB used; `heavy` caps a scope at 9 GB | 3–4; 2 while the host is shared as now; 1 if an agent's programs approach the cap |
 | CPU | ~0.5 core (robotd 0.2–0.33, kernel 0.15, launcher 0.03), Pi unmeasured | 20 threads; load average 0.1–4 from other sessions, 10 during track A's stress tests | not the limit while the host is otherwise quiet |
-| GPU | 169 MiB per robotd EGL context | 8 GiB, 0.6–0.9 GiB in use | not the limit |
+| GPU | 169 MiB per robotd EGL context (176 MiB in camerad's, robotd none, with the camera process) | 8 GiB, 0.6–0.9 GiB in use | not the limit |
 | Disk | ~12 MB per minute (track A's `a-pi-pick-01`: 23 MB for a 2 min episode; robotd's ticks and the agent's grabs) | 46 GB free | not the limit (~60 h of lane time) |
 
 So **2 lanes** while the host is shared as it is today, **3** if the other sessions are stopped. Memory is what
