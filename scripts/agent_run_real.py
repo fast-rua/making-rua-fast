@@ -77,14 +77,15 @@ prompt (from the first request) and of the client tree, a key audit (the key in 
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
 scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command).
 
---vision gives the agent ORA's perception (`import vision`, docs/VISION.md): `vision.ground`, `vision.segment` and
-`vision.grasps`, plain functions on frames that return numpy. scripts/vision_proxy.py serves them on a unix socket in
-the sockets' directory (VISION_ADDR, mode 0600), outside the sandbox, under ORA's interpreter (--vision-python): ORA's
-SAM3 and Contact-GraspNet clients bound by ORA's readiness report (--vision-report) and ORA's leaf computations (mask
-measurement and selection, grasp admission and compilation) from the pinned ORA, which stays outside the sandbox. The
-sandbox gets vision/ (standard library and numpy) and docs/VISION.md, and still no network: the services' ports are
-not reachable from it. RUN/vision/calls.jsonl logs every call (digests, latency); meta.json's "vision" has the proxy's
-readiness record and, at the end, the calls in numbers.
+--vision gives the agent SAM3 and Contact-GraspNet (`import vision`, docs/VISION.md): `vision.ground`,
+`vision.segment` and `vision.grasps`, plain functions on frames that return the models' answers as numpy, and
+vision/geometry.py, the facts that relate them to the frame and the robot. scripts/vision_proxy.py, under this
+launcher's Python (the robot venv's), serves them on a unix socket in the sockets' directory (VISION_ADDR, mode 0600),
+outside the sandbox, and passes each request to the services' HTTP APIs as it is (--vision-services, default
+$VISION_SERVICES, else the proxy's DEFAULT_SERVICES: this station's tunnel to the GPU host). The sandbox gets vision/
+(standard library and numpy) and docs/VISION.md, and still no network: the services' ports are not reachable from it.
+RUN/vision/calls.jsonl logs every call (digests, latency); meta.json's "vision" has the proxy's readiness record and,
+at the end, the calls in numbers.
 
 RUNS/<tag>/ is agent_run.py's (meta.json, verdict.json, workspace/, workspace.git/, codex/, sandbox/, logs/), plus
 witness/, before.json and the video. At the end, scripts/run_log.py makes it the episode's complete log: robotd/ gets
@@ -1140,52 +1141,20 @@ def stop_sim_robotd(proc, ctl: str, notes: list | None):
     shutil.rmtree(ctl, ignore_errors=True)
 
 
-def vision_python(path: str | None) -> str:
-    """--vision-python (default $ORA_PYTHON): the dedicated interpreter the vision proxy runs under (docs/ORA-PIN.md,
-    "An interpreter for the vision proxy"). There is no default: without one, --vision refuses to start, rather than
-    borrow an interpreter that belongs to another checkout."""
-    if not path:
-        raise SystemExit("--vision: ORA_PYTHON is not set. The vision proxy runs under a dedicated interpreter for the "
-                         "pinned ORA (httpx, numpy, pillow, scipy, opencv-python-headless at ORA's locked versions); "
-                         "make one as docs/ORA-PIN.md says (\"An interpreter for the vision proxy\") and set "
-                         "ORA_PYTHON to it, or pass --vision-python")
-    path = os.path.abspath(os.path.expanduser(path))
-    if not os.path.isfile(path) or not os.access(path, os.X_OK):
-        raise SystemExit(f"--vision: {path} (ORA_PYTHON or --vision-python) is not an executable interpreter")
-    return path
-
-
-def vision_report(path: str | None) -> str:
-    """--vision-report: ORA's readiness report (`ora services qualify`), or a directory of them (the newest)."""
-    if not path:
-        raise SystemExit("--vision needs ORA's perception readiness report: --vision-report or $ORA_SERVICE_REPORT")
-    path = os.path.abspath(os.path.expanduser(path))
-    if os.path.isdir(path):
-        found = sorted(glob.glob(os.path.join(path, "*.json")), key=os.path.getmtime)
-        if not found:
-            raise SystemExit(f"--vision-report: no report in {path}")
-        path = found[-1]
-    if not os.path.isfile(path):
-        raise SystemExit(f"--vision-report: {path} does not exist")
-    return path
-
-
-def start_vision(python: str, report: str, run: str, tmp: str, timeout_s: float = 120.0):
-    """--vision: scripts/vision_proxy.py under ORA's interpreter, outside the sandbox, serving TMP/sock/vision.sock
-    (bound into the sandbox with the robot's sockets) and recording into RUN/vision/. ORA_SAM_PORT and ORA_GRASP_PORT
-    (ORA's settings, which its binding checks against the report) default to the report's endpoints. Returns (process,
-    what its ready file says) once the services answered; RuntimeError if it does not come up."""
+def start_vision(run: str, tmp: str, services: str | None = None, timeout_s: float = 120.0):
+    """--vision: scripts/vision_proxy.py under this launcher's Python (the robot venv's), outside the sandbox, serving
+    TMP/sock/vision.sock (bound into the sandbox with the robot's sockets) and recording into RUN/vision/. services:
+    its --services (NAME=URL,NAME=URL; None: $VISION_SERVICES, else the proxy's default). Its environment has no ORA_*
+    variable: it needs none. Returns (process, what its ready file says) once the services answered; RuntimeError if
+    it does not come up."""
     import atexit
-    rec = json.load(open(report))
-    env = dict(os.environ, PYTHONPATH=ROOT, PYTHONUNBUFFERED="1",
-               ORA_PIN=os.environ.get("ORA_PIN") or os.path.join(REAL, "ora-pin"))
-    for name, var in (("segmentation", "ORA_SAM_PORT"), ("grasp_proposals", "ORA_GRASP_PORT")):
-        if not env.get(var):
-            env[var] = str(int(rec["services"][name]["endpoint"].rsplit(":", 1)[1]))
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ORA_")}
+    env.update(PYTHONPATH=ROOT, PYTHONUNBUFFERED="1")
     os.makedirs(os.path.join(run, "vision"), exist_ok=True)
     ready = os.path.join(run, "vision", "ready.json")
-    argv = [python, "-u", os.path.join(ROOT, "scripts", "vision_proxy.py"), "--socket", f"{tmp}/sock/vision.sock",
-            "--root", os.path.join(run, "vision"), "--report", report, "--ready-file", ready]
+    argv = [sys.executable, "-u", os.path.join(ROOT, "scripts", "vision_proxy.py"), "--socket",
+            f"{tmp}/sock/vision.sock", "--root", os.path.join(run, "vision"), "--ready-file", ready,
+            *(["--services", services] if services else [])]
     proc = subprocess.Popen(argv, env=env, cwd=ROOT, stdout=open(os.path.join(run, "logs", "vision-proxy.log"), "w"),
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     proc.argv = argv
@@ -1199,7 +1168,7 @@ def start_vision(python: str, report: str, run: str, tmp: str, timeout_s: float 
             raise RuntimeError(f"the vision proxy was not ready after {timeout_s:g} s: see {run}/logs/vision-proxy.log")
         time.sleep(0.1)
     info = json.load(open(ready))
-    info.update(ports={v: env[v] for v in ("ORA_SAM_PORT", "ORA_GRASP_PORT")}, ready_s=round(time.time() - t0, 2))
+    info.update(ready_s=round(time.time() - t0, 2))
     return proc, info
 
 
@@ -1218,7 +1187,7 @@ def stop_vision(proc, notes: list | None):
 
 def vision_summary(path: str) -> dict:
     """RUN/vision/calls.jsonl in numbers: calls per function, failures, latency (the proxy's whole call and the service's
-    round trip as ORA's client measured it), and how many came from kernel actions (threads named action-*)."""
+    round trip as the proxy measured it), and how many came from kernel actions (threads named action-*)."""
     rows = []
     if os.path.exists(path):
         for line in open(path):
@@ -1662,15 +1631,12 @@ def main():
                          "verbatim (Autonomy and persistence; three general rules; steering), its CLI and coding "
                          "rules left out; its SHA-256 is in meta.json")
     ap.add_argument("--vision", action="store_true",
-                    help="ORA's perception for the agent (`import vision`, docs/VISION.md): vision.ground, "
-                         "vision.segment and vision.grasps, run by scripts/vision_proxy.py outside the sandbox with "
-                         "ORA's SAM3 and Contact-GraspNet clients and ORA's own mask and grasp code")
-    ap.add_argument("--vision-python", default=os.environ.get("ORA_PYTHON"),
-                    help="--vision: the vision proxy's interpreter (default $ORA_PYTHON; none: --vision refuses to "
-                         "start); docs/ORA-PIN.md says how to make one")
-    ap.add_argument("--vision-report", default=os.environ.get("ORA_SERVICE_REPORT"),
-                    help="--vision: ORA's perception readiness report, or a directory of them, the newest used "
-                         "(default $ORA_SERVICE_REPORT)")
+                    help="SAM3 and Contact-GraspNet for the agent (`import vision`, docs/VISION.md): vision.ground, "
+                         "vision.segment and vision.grasps, the models' answers as numpy, passed through by "
+                         "scripts/vision_proxy.py outside the sandbox")
+    ap.add_argument("--vision-services", default=os.environ.get("VISION_SERVICES"),
+                    help="--vision: the services' URLs, sam3=URL,contact_graspnet=URL (default $VISION_SERVICES, else "
+                         "scripts/vision_proxy.py's DEFAULT_SERVICES)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1750,10 +1716,6 @@ def main():
                  f"{ar.CODEX_PKG}/bin/codex login --device-auth")
     if not os.path.exists(BWRAP):
         ap.error(f"{BWRAP} is missing")
-    report = None
-    if a.vision:
-        a.vision_python = vision_python(a.vision_python)
-        report = vision_report(a.vision_report)
     key = models_reported = None
     if pi:
         if not os.path.exists(os.path.join(PI_MODULES, ar.PI_PACKAGE, "package.json")):
@@ -1827,8 +1789,7 @@ def main():
         open(ar.CODEX_AUTH, "w").close()
     stop_r, stop_w = os.pipe()
     steer = a.agent in ("codex", "pi") and not a.exec
-    hidden = HIDDEN + ([os.path.expanduser(a.key_file), os.path.dirname(os.path.expanduser(a.key_file))] if pi else []) \
-        + ([os.environ.get("ORA_PIN") or os.path.join(REAL, "ora-pin"), report] if a.vision else [])
+    hidden = HIDDEN + ([os.path.expanduser(a.key_file), os.path.dirname(os.path.expanduser(a.key_file))] if pi else [])
     inner = (["/bin/bash", f"{ar.HARNESS}/standin_real.sh", *HIDDEN, record or "/nonexistent"]
              if a.agent == "standin" else
              ["/bin/bash", f"{ar.HARNESS}/standin_pi.sh", f"{sim_ctl}/ctl/control.sock" if sim_ctl else "/nonexistent",
@@ -1880,7 +1841,7 @@ def main():
             "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["vision"] if a.vision else [])]),
                             "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
                                                             *(["vision"] if a.vision else [])])},
-            **({"vision": {"on": True, "python": a.vision_python, "report": report}} if a.vision else {}),
+            **({"vision": {"on": True, "python": sys.executable, "services": a.vision_services}} if a.vision else {}),
             "arms_start": state, "limits": {"wall_s": a.wall_h * 3600, "memory_gb": a.mem_cap_gb,
                                             "process_memory_gb": a.mem_cap_process_gb},
             "state": "starting", "started_utc": ar.utc(t_start), "ended_utc": None, "notes": []}
@@ -1905,8 +1866,8 @@ def main():
         else:
             proxy = ar.EgressProxy(f"{tmp}/egress/proxy.sock", password, llm["egress"],
                                    os.path.join(run, "codex", "egress.jsonl"))
-        if a.vision:                                     # ORA's perception tools, before the agent can call them
-            vision, info = start_vision(a.vision_python, report, run, tmp)
+        if a.vision:                                     # the vision proxy, before the agent can call it
+            vision, info = start_vision(run, tmp, a.vision_services)
             meta["vision"].update(argv=vision.argv, **info)
             ar.write_json(meta_path, meta)
         models = ar.model_files(desc)

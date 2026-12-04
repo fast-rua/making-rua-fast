@@ -558,6 +558,12 @@ typed-interface rework.
     frames (`vision.ground`, `vision.segment`, `vision.grasps`); `docs/VISION.md` states facts only (signatures,
     returns and frames, error codes, measured times, physical limits), no usage rules. Grasp poses come back in the robot client's TCP convention (ORA's public
     TCP turned by ORA's `TCP_AXES_IN_SITE`), and ORA's YAM action box keeps its floor 7 mm under this table.
+  - **Rebuilt without ORA** (2026-12-04, branch `vision-raw`): perception follows robotd's split. The proxy does only
+    what the agent cannot (the network call): it runs under the robot venv, speaks the services' HTTP wire itself and
+    passes each answer through unchanged (SAM3's masks, boxes and scores; Contact-GraspNet's poses in the camera frame,
+    scores, widths, contacts). No mask measurement, merge, admission, ranking or compilation remains: back-projection,
+    frame changes and `GRASPNET_TO_TCP` (Contact-GraspNet's gripper frame to this TCP) are short numpy in
+    `vision/geometry.py`, in the sandbox. No `$ORA_PYTHON`, readiness report or pin on the vision path.
 - **ORA tools not ported:** the rest of ORA's toolkit (`ora/agent/toolkit/tools/`: `move_pose`, `grasp_execute`,
   `preview_move`, `check_task` and the others) are motion and inspection wrappers that upstream's `robot` and
   `viz` already cover, or that would need privileged data.

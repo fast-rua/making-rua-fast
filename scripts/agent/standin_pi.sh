@@ -69,7 +69,7 @@ if [ -n "$VISION_ADDR" ]; then
   run "echo \"VISION_ADDR=\$VISION_ADDR\"; ls -l /run/robot-api; python - <<'EOF'
 import socket, vision
 h = vision.connect().hello()
-print('vision hello | bound', h.get('bound'), '| functions', h.get('functions'), '| services', sorted(h.get('services') or {}))
+print('vision hello | functions', h.get('functions'), '| services', sorted(h.get('services') or {}))
 for port in (8314, 8315, 8100):
     s = socket.socket()
     s.settimeout(3)
