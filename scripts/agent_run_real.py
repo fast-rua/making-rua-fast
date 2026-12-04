@@ -1268,6 +1268,10 @@ class OperatorEvents:
         self.next = 0.0
         self.seen = self._now()                          # how things are as the episode starts: not news
 
+    def held(self) -> bool:
+        """The operator holds the arms (a stop or a park, until released): the episode waits, it does not end."""
+        return any(self.seen)
+
     def _now(self) -> tuple:
         st = self.r._call("state")
         f = st.get("fault") or {}
@@ -2094,8 +2098,10 @@ def main():
                 driver.maybe_prune()                     # older images out of the thread, at a quiet moment
                 if action_events is not None and a.staggered:
                     action_events.look_if_idle(driver.turn_id is None and not driver.pruning, a.look_every_s)
-                if driver.finished() and not (action_events is not None and action_events.busy()):
-                    end_reason = "agent_done"            # (not while an action runs: its report starts a turn)
+                if (driver.finished() and not (action_events is not None and action_events.busy())
+                        and not (operator_events is not None and operator_events.held())):
+                    end_reason = "agent_done"            # (not while an action runs or the operator holds the
+                    #                                      arms: the report or the release starts a turn)
                     break
             if time.time() > deadline:
                 end_reason = "wall_limit"
