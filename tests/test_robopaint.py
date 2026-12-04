@@ -110,9 +110,19 @@ def _collect_keys(obj) -> set[str]:
     return keys
 
 
+BUNDLED_TASKS = (
+    "robopaint_kaishu_yongzibafa",
+    "robopaint_acrylic_rainbow",
+    "robopaint_acrylic_tulip",
+    "robopaint_acrylic_bauhaus",
+    "robopaint_acrylic_sunrise",
+    "robopaint_acrylic_sunflowers",
+)
+
+
 def test_task_registration_and_workspace_files():
     all_t = tasks.all_tasks()
-    for name in ("robopaint_kaishu_yongzibafa", "robopaint_acrylic_sunflowers"):
+    for name in BUNDLED_TASKS:
         assert name in all_t
         t = tasks.get(name)
         assert t.robot == "yam_station"
@@ -132,13 +142,19 @@ def test_truth_sha_and_official_target_match():
     truth_s = RP._load_truth_cached(SUNFLOWERS_DIR)
     assert truth_s.sha == "9f5713a348164819"
 
+    for slug in ("acrylic-rainbow-i00", "acrylic-tulip-i00", "acrylic-bauhaus-i00", "acrylic-sunrise-i00"):
+        tdir = os.path.join(REPO, "tasks", "robopaint_data", slug)
+        inst = RP._load_raw_instance(tdir)
+        truth = RP._load_truth_cached(tdir)
+        assert truth.sha == inst["target"]["truth_sha"]
+
 
 def test_no_privileged_leak_in_public_spec():
     forbidden = {
         "center_xy", "surface_z", "plate_center_xy", "plate_top_z",
         "truth", "truth_sha", "preset_json", "width_cm", "drag_cm", "offset_cm",
     }
-    for name in ("robopaint_kaishu_yongzibafa", "robopaint_acrylic_sunflowers"):
+    for name in BUNDLED_TASKS:
         cfg = tasks.get(name).scene(0)
         assert cfg.public_spec is not None
         leaked = forbidden & _collect_keys(cfg.public_spec)
