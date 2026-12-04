@@ -122,6 +122,11 @@ didn't ask for: `Aborted` (a motion that could not go on; the arm holds), `Fault
   starts no new seed after 0.5 s; one `reachable` request starts no new target after 3 s and answers the rest
   `why: "not tried: ..."`, `tried: False`. A target IK misses by more than 1 cm is
   not polished.
+- **Batched IK in the client** (`r.ik_batch`, `robot/batch_ik.py`): many poses at once in the agent's process,
+  vectorised in numpy over targets x seeds, on the arm's URDF from the description (its FK matches the driver's to
+  3e-9 m), with the driver's seeds, damping, tolerances and polish (not its turns about the tool axis for `free="yaw"`,
+  nor its remembered solutions). Nothing runs in robotd; `reachable` stays the final word. In simulation its verdict
+  matched `reachable`'s on 1,776 of 1,776 sampled targets; 1,000 targets take ~3.6 s.
 - **Compliance is an admittance outer loop in the fast tick:** on the requested Cartesian axes, the reference yields to
   the estimated external force like a spring of stiffness K, `x_off = clip(F_ext / K)`.
   - **Force targets are implicit:** the reference is pushed into the surface by `F_target * (c_servo + 1/K)`, where

@@ -559,6 +559,18 @@ class Robot:
             o["q"], o["T"] = np.asarray(o["q"]), np.asarray(o["T"])
         return out
 
+    def ik_batch(self, targets, ee, free=None, tcp=None, seed=None) -> dict:
+        """Many targets (B 4x4 poses) solved at once in this process, vectorised in numpy, on the arm's URDF from
+        r.description (written from the driver's model), within the joint limits, seeded as r.ik is (seed=, default
+        where the arm is commanded now). A coarse filter: r.reachable's answer is the final one (the fence, the
+        separation of the arms, line paths). Returns {"joints", "ok" (B,), "q" (B, 6), "pos_err_m" (B,),
+        "rot_err_rad" (B,), "limit_margin_rad" (B,)}. Nothing is sent to the driver but one state() read."""
+        from robot import batch_ik
+        if seed is None:
+            s = self.state()
+            seed = s.q_ref[[s._i[n] for n in self.description["arms"][ee]["joints"]]]
+        return batch_ik.ik_batch(self.description, ee, targets, seed, free, None if tcp is None else asarray(tcp))
+
     def cameras(self, names=None, depth=True, roi=None) -> dict:
         """name -> Frame(rgb HxWx3 uint8, depth HxW m, K 3x3, T 4x4 world<-optical (+z forward, +y down), t: the
         time the image shows). roi=[u0, v0, u1, v1] (or {name: box}): only that pixel box comes back, with K shifted
