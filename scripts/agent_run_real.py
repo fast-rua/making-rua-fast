@@ -1559,7 +1559,7 @@ def main():
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
             ar.git(ws, "add", "AGENTS.md", git_dir=gd)
             ar.git(ws, "commit", "-q", "-m", "episode start", git_dir=gd)
-        meta.update(state="running", agent_started_utc=ar.utc(t_agent))
+        meta.update(state="running", agent_started_utc=ar.utc(t_agent), agent_started_wall=round(t_agent, 3))
         ar.write_json(meta_path, meta)
         side = "pi" if pi else "codex"
         events = None if steer else open(os.path.join(
