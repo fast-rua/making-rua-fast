@@ -535,6 +535,29 @@ def push_stats(run: str, meta: dict) -> dict:
             "delivered_minus_written_s": _dist(lag)}
 
 
+def context_stats(run: str, meta: dict) -> dict | None:
+    """What the requests carried of the session (Pi runs; None otherwise): the setting (meta.json pi.context:
+    pi_context.js's "baseline" or --context vnext), how many requests repeated the previous request's messages as
+    their prefix (the model proxy's extends_previous, of its chat completions after the first), the endpoint's cached
+    share of the prompt tokens, and what changed a request's earlier messages (pi/driver.jsonl: pi_context.js's prunes,
+    vnext's context events, by request number)."""
+    pi = meta.get("pi")
+    calls = [e for e in _jsonl(os.path.join(run, "pi", "requests.jsonl"))
+             if e.get("path") == "/v1/chat/completions" and not e.get("empty")]
+    if not isinstance(pi, dict) or not calls:
+        return None
+    usage = [e.get("usage") or {} for e in calls]
+    prompt = sum(u.get("prompt_tokens") or 0 for u in usage)
+    cached = sum((u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0 for u in usage)
+    changes = [{"request": e.get("request"), "kind": e.get("event") or "prune",
+                **({"aged": e.get("aged"), "folded": e.get("folded")} if e.get("type") == "context_event" else
+                   {"removed": e.get("removed")})}
+               for e in _jsonl(os.path.join(run, "pi", "driver.jsonl")) if e.get("type") in ("prune", "context_event")]
+    return {"setting": (pi.get("context") or {}).get("setting") or "baseline", "requests": len(calls),
+            "prefix_kept": sum(1 for e in calls[1:] if e.get("extends_previous")), "prompt_tokens": prompt,
+            "cached_tokens": cached, "cached_share": round(cached / prompt, 3) if prompt else None, "changes": changes}
+
+
 def cut_by(meta: dict) -> str | None:
     """"time" when the episode's time ran out, "budget" when a budget ended it (an end_reason naming one), else None."""
     er = str(meta.get("end_reason") or "")
@@ -590,6 +613,7 @@ def reported(run: str, meta: dict | None = None, responses: list | None = None) 
             "actions": action_stats(kernel_actions(run), cmds, clients),
             "model": model,
             "pushes": push_stats(run, meta),
+            "context": context_stats(run, meta),
             "cut": {"cut": cut is not None, "by": cut, "end_reason": meta.get("end_reason")},
             # --vision: the launcher's count of the vision calls (RUN/vision/calls.jsonl), None without vision
             "vision": (meta.get("vision") or {}).get("calls"),
@@ -618,6 +642,9 @@ def reported_line(r: dict) -> str:
             + ("; vision: " + ", ".join(f"{k} {b['calls']} ({b['failed']} failed, {b['from_actions']} in actions, "
                                          f"median {_f(b['dur_ms']['median'], 0)} ms)"
                                          for k, b in r["vision"]["by"].items()) if r.get("vision") else "")
+            + (f"; context {c['setting']}: {c['prefix_kept']} of {c['requests'] - 1} requests kept the previous "
+               f"prefix, cached {_f(c['cached_share'], pct=True)} of {c['prompt_tokens']} prompt tokens, "
+               f"{len(c['changes'])} rewrites" if (c := r.get("context")) else "")
             + (f"; CUT by {r['cut']['by']}" if r["cut"]["cut"] else ""))
 
 
