@@ -1,36 +1,35 @@
-"""stack_bowls (docs/ORA-PIN.md): the vessel port builds ORA's parts; the collision bits; a bowl dropped on another
-settles at ORA's nesting step; seeds 0-4 load where ORA lays them; ORA's check reads a stack 6/6 and untouched bowls
-as nothing; the front camera is ORA's; the agent's sandbox cannot import ORA. Needs the pinned ORA checkout."""
+"""stack_bowls (tasks/stack_bowls.py, tasks/stack_bowls_ora.py): the copy of ORA's layout and scoring reproduces what
+ORA itself wrote at ad39f728e (tests/data/stack_bowls/: seeds 0-19 laid exactly; ORA's verdict on every recorded run
+and on cases at each tolerance's edge); the vessel port builds ORA's parts; the collision bits; a bowl dropped on
+another settles at ORA's nesting step; seeds 0-4 come to rest where they are laid; the check reads a stack 6/6 and
+untouched bowls as nothing; the front camera is ORA's; the agent's sandbox can read neither the scoring nor ORA. No ORA
+needed."""
+import hashlib
 import importlib.util
 import itertools
 import json
 import math
 import os
 import subprocess
-import sys
 
 import numpy as np
 import pytest
 
-from tasks import ora_pin
+import tasks
+from robotd.backends.mujoco_sim import MujocoYamBackend
+from robotd.robots.yam_station import scene as S
+from robotd.robots.yam_station import vessel as V
+from robotd.robots.yam_station.description import description
+from tasks import stack_bowls as SB
+from tasks import stack_bowls_ora as C
 
-try:
-    ora_pin.load()
-except RuntimeError as e:                                # no pinned checkout: nothing here can be compared
-    pytest.skip(f"the pinned ORA checkout is not available ({e})", allow_module_level=True)
-
-import tasks  # noqa: E402
-from ora.environment.backends.yam import scene as ora_scene  # noqa: E402
-from ora.environment.backends.yam import scene_look, scene_objects, scenes, sim_cell  # noqa: E402
-from robotd.backends.mujoco_sim import MujocoYamBackend  # noqa: E402
-from robotd.robots.yam_station import scene as S  # noqa: E402
-from robotd.robots.yam_station import vessel as V  # noqa: E402
-from robotd.robots.yam_station.description import description  # noqa: E402
-from tasks import stack_bowls as SB  # noqa: E402
-
-BOWLS = scenes.preset("stack_bowls")["task"]["bowls"]
-ITEMS = {item["name"]: item for item in scenes.preset("stack_bowls")["objects"]}
-STEP = scene_objects.nesting_step_m(ITEMS[BOWLS[0]])
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "tests", "data", "stack_bowls")        # scripts/dev/stack_bowls_fixtures.py wrote them
+LAYOUT, SCORING, PORTED = (json.load(open(os.path.join(DATA, f"{name}.json")))
+                           for name in ("layout", "scoring", "ported"))
+BOWLS = C.TASK["bowls"]
+ITEMS = {item["name"]: item for item in C.OBJECTS}
+STEP = V.nesting_step_m(ITEMS[BOWLS[0]])
 HALF = ITEMS[BOWLS[0]]["height_m"] / 2
 
 
@@ -55,24 +54,32 @@ def _walls(m):
 
 
 # --------------------------------------------------------------------------------------------- the port
-@pytest.mark.parametrize("item", [ITEMS["white_bowl"], {**ITEMS["white_bowl"], "upside_down": True},
-                                  *scenes.preset("nesting_cups")["objects"][:2]],
-                         ids=["bowl", "bowl upside down", "cup 1", "cup 2"])
-def test_the_vessel_port_builds_oras_parts(item):
-    ours, theirs = V.vessel_parts(item), scene_objects.parts(item)
-    assert len(ours) == len(theirs)
-    for a, b in zip(ours, theirs):
-        assert (a.kind, a.seen, a.collides, a.wall) == (b.kind, b.seen, b.collides, b.wall)
-        assert a.friction == b.friction and a.size == b.size and a.pos == b.pos and a.quat == b.quat
-        assert a.mass_share == b.mass_share
-        assert (a.mesh is None) == (b.mesh is None)
-        if a.mesh is not None:
-            assert a.mesh.vertices == b.mesh.vertices and a.mesh.faces == b.mesh.faces
-    assert V.nesting_step_m(item) == scene_objects.nesting_step_m(item)
+def _mesh(mesh):
+    """A mesh as ported.json has ORA's: its counts and the sha256 of its points and faces."""
+    if mesh is None:
+        return None
+    text = json.dumps({"vertices": mesh.vertices, "faces": mesh.faces})
+    return {"vertices": len(mesh.vertices), "faces": len(mesh.faces),
+            "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+
+@pytest.mark.parametrize("label", sorted(PORTED["vessels"]))
+def test_the_vessel_port_builds_oras_parts(label):
+    """Every part (kind, size, place, turn, mesh points and faces, mass share, friction, wall flag) as ORA's
+    `scene_objects.parts` built it, for a bowl, a bowl upside down and two cups (tests/data/stack_bowls/ported.json)."""
+    want = PORTED["vessels"][label]
+    ours = V.vessel_parts(want["item"])
+    assert len(ours) == len(want["parts"])
+    for a, b in zip(ours, want["parts"]):
+        assert (a.kind, a.seen, a.collides, a.wall) == (b["kind"], b["seen"], b["collides"], b["wall"])
+        assert a.friction == b["friction"] and list(a.size) == b["size"] and list(a.pos) == b["pos"]
+        assert list(a.quat) == b["quat"] and a.mass_share == b["mass_share"]
+        assert _mesh(a.mesh) == b["mesh"]
+    assert V.nesting_step_m(want["item"]) == want["nesting_step_m"]
     for name in ("SECTORS_SEEN", "WALL_WEDGES", "RIM_CAPSULES", "WALL_ABOVE_BASE_M", "VESSEL_FRICTION", "HIDDEN_GROUP"):
-        assert getattr(V, name) == getattr(scene_objects, name), name
+        assert getattr(V, name) == PORTED["constants"][name], name
     # the one change: the walls' own bit is 8 here (2 is the cloth's), what they meet is ORA's
-    assert (scene_objects.WALL_CONTYPE, scene_objects.WALL_CONAFFINITY) == (2, 1)
+    assert (PORTED["constants"]["WALL_CONTYPE"], PORTED["constants"]["WALL_CONAFFINITY"]) == (2, 1)
     assert (V.WALL_CONTYPE, V.WALL_CONAFFINITY) == (8, 1)
 
 
@@ -121,7 +128,7 @@ def test_on_oras_own_wall_bits_the_walls_would_meet_here(bits, monkeypatch):
     cloth pads would meet them, and two walls meet: a bowl let go 2 cm off another's middle, 1 cm above its nested
     place, stands on that one's rim, wall on wall, as it never does in ORA's cell. On bit 8 the walls never touch."""
     if bits == "ORA's":
-        monkeypatch.setattr(V, "WALL_CONTYPE", scene_objects.WALL_CONTYPE)
+        monkeypatch.setattr(V, "WALL_CONTYPE", PORTED["constants"]["WALL_CONTYPE"])
     b = _pair("blue_bowl", "white_bowl", 0.02, 0.01)
     m, walls = b.model, _walls(b.model)
     w = next(iter(walls))
@@ -166,21 +173,29 @@ def test_a_bowl_dropped_on_another_settles_at_oras_nesting_step(lower, upper, of
 
 
 # --------------------------------------------------------------------------------------------- the scene
-@pytest.mark.parametrize("seed", range(5))
-def test_seeds_load_where_ora_lays_them(seed):
-    """Seed s lays the bowls as ORA's sampler lays them on its physics cell (DEFAULT_WORLD), raised by the 93 mm its
-    table lies below this one; they come to rest there on their floors."""
-    assert SB.ORA_TABLE_TOP_Z_M == sim_cell.DEFAULT_WORLD["table"]["top_z_m"]
-    theirs = scenes.build("stack_bowls", seed=seed, world=sim_cell.DEFAULT_WORLD)["objects"]
-    cfg = tasks.get("stack_bowls").scene(seed=seed)
-    assert [o.name for o in cfg.objects] == [item["name"] for item in theirs] == BOWLS
-    for o, item in zip(cfg.objects, theirs):
-        x, y, z = item["position_m"]
+@pytest.mark.parametrize("seed", sorted(LAYOUT["seeds"], key=int))
+def test_the_copy_lays_every_seed_as_ora(seed):
+    """Seeds 0-19: the copy of ORA's sampler lays the bowls exactly as ORA's laid them on its physics cell (every entry
+    field, the places to the digit), and the scene raises them by the 93 mm ORA's table lies below this one, turned
+    and coloured as ORA's."""
+    want = LAYOUT["seeds"][seed]
+    assert SB.ORA_TABLE_TOP_Z_M == LAYOUT["table_top_z_m"]
+    assert C.build(int(seed), LAYOUT["table_top_z_m"]) == [w["entry"] for w in want]
+    cfg = tasks.get("stack_bowls").scene(seed=int(seed))
+    assert [o.name for o in cfg.objects] == [w["entry"]["name"] for w in want] == BOWLS
+    for o, w in zip(cfg.objects, want):
+        x, y, z = w["entry"]["position_m"]
         assert o.pos[:2] == (x, y) and o.pos[2] == pytest.approx(z - SB.ORA_TABLE_TOP_Z_M, abs=1e-9)
-        qx, qy, qz, qw = scene_objects.start_quat_xyzw(item)
-        assert np.allclose(o.quat, (qw, qx, qy, qz))
-        assert list(o.rgba) == scene_look.MATERIALS[item["material"]]["rgba"]
-        assert sum(p.mass for p in S.object_parts(o)) == pytest.approx(item["mass_kg"])
+        assert list(C.start_quat_xyzw(w["entry"])) == w["start_quat_xyzw"]
+        qx, qy, qz, qw = w["start_quat_xyzw"]
+        assert o.quat == (qw, qx, qy, qz) and list(o.rgba) == w["rgba"]
+        assert sum(p.mass for p in S.object_parts(o)) == pytest.approx(w["entry"]["mass_kg"])
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_seeds_come_to_rest_where_they_are_laid(seed):
+    """Laid where ORA lays them, the bowls come to rest there on their floors."""
+    cfg = tasks.get("stack_bowls").scene(seed=seed)
     b = MujocoYamBackend(cfg)
     _settle(b, 0.5)
     for o in cfg.objects:
@@ -190,10 +205,50 @@ def test_seeds_load_where_ora_lays_them(seed):
     b.close()
 
 
-def test_the_instruction_is_oras():
-    ora = scenes.preset("stack_bowls")["instruction"]
+def test_the_instruction_and_the_bowls_are_oras():
+    assert C.INSTRUCTION == LAYOUT["instruction"] and C.TASK == LAYOUT["task"] and C.OBJECTS == LAYOUT["objects"]
     assert tasks.get("stack_bowls").instruction_for(3) == SB.INSTRUCTION
-    assert SB.INSTRUCTION == ora + " Then call r.finish() with a short summary."
+    assert SB.INSTRUCTION == LAYOUT["instruction"] + " Then call r.finish() with a short summary."
+
+
+# --------------------------------------------------------------------------------------------- the scoring
+def _close(a, b):
+    """Two of a part's numbers: both None, or within 1e-9."""
+    return a is None and b is None or a is not None and b is not None and abs(a - b) <= 1e-9
+
+
+@pytest.mark.parametrize("case", SCORING["cases"], ids=[c["name"] for c in SCORING["cases"]])
+def test_the_copy_scores_as_ora(case):
+    """ORA's verdict (checks.check, rubrics.stack_bowls at ad39f728e) on every recorded stack_bowls run's end state
+    and at r.finish(), and on cases at each tolerance's edge: the copy gives every part's id, words, held and detail
+    exactly, its numbers within 1e-9, and the same rubric."""
+    got, want = C.check(case["poses"], case["table_top_z"], case["arms"]), case["ora"]
+    assert (got["held"], got["measured"], got["all_held"]) == (want["held"], want["measured"], want["all_held"])
+    assert [p["id"] for p in got["parts"]] == [p["id"] for p in want["parts"]]
+    for a, b in zip(got["parts"], want["parts"]):
+        assert (a["part"], a["held"], a["unit"], a["detail"]) == (b["part"], b["held"], b["unit"], b["detail"]), a["id"]
+        assert _close(a["value"], b["value"]), (a["id"], a["value"], b["value"])
+        assert (a["values"] is None) == (b["values"] is None) and sorted(a["values"] or {}) == sorted(b["values"] or {})
+        assert all(_close(a["values"][k], b["values"][k]) for k in a["values"] or {}), a["id"]
+    r, w = got["rubric"], want["rubric"]
+    assert (r["level"], r["condition"], r["detail"]) == (w["level"], w["condition"], w["detail"])
+    assert sorted(r["values"]) == sorted(w["values"])
+    assert all(_close(r["values"][k], w["values"][k]) for k in r["values"])
+
+
+def test_the_fixtures_cover_the_runs_and_the_edges():
+    """Every recorded run's verdict ORA wrote is one ORA reads the same again from the inputs kept (its arms' end the
+    recorded tick at the verdict's time), and each part both holds and fails somewhere among the cases."""
+    recorded = [c for c in SCORING["cases"] if c["kind"] == "recorded"]
+    assert len({c["name"].split(":")[0] for c in recorded}) >= 60
+    for c in recorded:
+        same = c["recorded"]
+        assert same["pose_parts"] and same["rubric"] and same["arms_back_held"] and same["held"], c["name"]
+        assert same["arms_back_value_off"] <= 1e-4 and c["arms_end_from"]["bowls_off_m"] < 1e-5, c["name"]
+    seen = {(p["id"], p["held"]) for c in SCORING["cases"] for p in c["ora"]["parts"]}
+    assert all((part, held) in seen for part in ("one_stack", "centred", "rise", "upright", "base_flat",
+                                                  "arms_back") for held in (True, False))
+    assert {c["ora"]["rubric"]["level"] for c in SCORING["cases"]} == set(C.STACK_BOWLS)
 
 
 # --------------------------------------------------------------------------------------------- the check
@@ -248,26 +303,41 @@ def test_two_stacked_and_one_apart_read_as_two():
     b.close()
 
 
+def test_the_verdict_keeps_its_format_and_names_its_source():
+    """verdict.json as its readers (scripts/profile_run.py) know it, the reading named by the copy and ORA's commit."""
+    b = MujocoYamBackend(tasks.get("stack_bowls").scene(seed=2))
+    v, _ = _verdict(b)
+    assert sorted(v) == ["held", "measured", "parts", "poses", "rubric", "source", "success"]
+    assert all(sorted(p) == ["detail", "held", "id", "part", "unit", "value", "values"] for p in v["parts"])
+    assert sorted(v["rubric"]) == ["condition", "detail", "level", "values"] and sorted(v["poses"]) == sorted(BOWLS)
+    assert v["source"] == {"copy": "tasks/stack_bowls_ora.py", "ora_commit": C.ORA_COMMIT, "files": list(C.FILES),
+                           "scene": {"name": "stack_bowls", "seed": 2}}
+    b.close()
+
+
 # --------------------------------------------------------------------------------------------- the front camera
 def test_the_front_camera_is_oras():
     """Four cameras; `front` stands and looks as ORA's physics cell's does (raised with the table), at its 848 x 480
     image and 42 degree field of view, so its K is ORA's."""
     assert S.CAMERA_NAMES == ("left_wrist", "right_wrist", "top", "front")
     assert sorted(description()["cameras"]) == sorted(S.CAMERA_NAMES)
-    spec = sim_cell.DEFAULT_WORLD["fixed_cameras"]["front"]
+    ora = PORTED["front_camera"]                         # ORA's sim_cell.DEFAULT_WORLD front, scene.SIM_* (ported.json)
+    spec = ora["spec"]
+    assert ora["table_top_z_m"] == SB.ORA_TABLE_TOP_Z_M
     raised = {**spec, "position_m": [*spec["position_m"][:2], spec["position_m"][2] - SB.ORA_TABLE_TOP_Z_M],
               "look_at_m": [*spec["look_at_m"][:2], spec["look_at_m"][2] - SB.ORA_TABLE_TOP_Z_M]}
+    assert raised == ora["raised"]
     front = S.FIXED_CAMERAS["front"]
     assert np.allclose(front["position_m"], raised["position_m"])
     assert np.allclose(front["look_at_m"], raised["look_at_m"])
-    assert front["fovy_deg"] == ora_scene.SIM_FOVY_DEG["fixed"] and front["size_px"] == ora_scene.SIM_IMAGE_SIZE
+    assert front["fovy_deg"] == ora["fovy_deg"] and list(front["size_px"]) == ora["size_px"]
     b = MujocoYamBackend(tasks.get("stack_bowls").scene(seed=0))
     frames = b.cameras()
     assert list(frames) == list(S.CAMERA_NAMES)
     f = frames["front"]
     assert f["rgb"].shape == (480, 848, 3) and f["depth"].shape == (480, 848)
-    assert np.allclose(f["K"], ora_scene.camera_intrinsic(42.0, 848, 480))
-    assert np.allclose(f["T"], sim_cell.fixed_camera_pose(raised), atol=1e-9)
+    assert np.allclose(f["K"], ora["K"])
+    assert np.allclose(f["T"], ora["T"], atol=1e-9)
     for name in ("left_wrist", "right_wrist", "top"):
         assert frames[name]["rgb"].shape == (480, 640, 3)
     # a bowl's middle projects inside the front image, at the depth the frame reports there
@@ -279,18 +349,18 @@ def test_the_front_camera_is_oras():
 
 
 # --------------------------------------------------------------------------------------------- the sandbox
-def test_the_agent_sandbox_cannot_import_ora():
-    """ORA is on no path the agent's sandbox mounts (the robot venv, its .pth and editable-install directories, the
-    agent code), and the venv's own Python cannot import it."""
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "agent_run.py")
-    spec = importlib.util.spec_from_file_location("agent_run_for_test", path)
+def test_the_agent_sandbox_can_read_neither_the_scoring_nor_ora():
+    """The scoring (tasks/) and its fixtures (tests/) are on no path the agent's sandbox mounts (the robot venv, its
+    .pth and editable-install directories, the agent code), and the venv's own Python can import neither the tasks nor
+    ORA."""
+    spec = importlib.util.spec_from_file_location("agent_run_for_test", os.path.join(ROOT, "scripts", "agent_run.py"))
     ar = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(ar)
-    root = ora_pin.root()
-    for p in [*ar.VENVS, *ar.library_paths()]:
-        assert not (root == p or root.startswith(p.rstrip("/") + "/") or p.startswith(root + "/")), p
-    assert not any(c.startswith("tasks") for c in ar.AGENT_CODE)
+    for root in (os.path.join(ROOT, "tasks"), DATA):
+        for p in [*ar.VENVS, *ar.library_paths()]:
+            assert not (root == p or root.startswith(p.rstrip("/") + "/") or p.startswith(root + "/")), p
+    assert not any(c.startswith(("tasks", "tests")) for c in ar.AGENT_CODE)
     found = subprocess.run([os.path.join(ar.ROBOT_VENV, "bin", "python"), "-I", "-c",
-                            "import importlib.util; print(importlib.util.find_spec('ora'))"],
+                            "import importlib.util as u; print(u.find_spec('tasks'), u.find_spec('ora'))"],
                            capture_output=True, text=True, cwd="/")
-    assert found.stdout.strip() == "None", found
+    assert found.stdout.strip() == "None None", found

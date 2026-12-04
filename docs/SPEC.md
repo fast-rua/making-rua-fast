@@ -291,6 +291,14 @@ A third pacing mode for robotd's simulated backend, next to lockstep and realtim
 
 ### 3.4 Task: `stack_bowls` with ORA's scoring
 
+- **Since 2026-12-04 no ORA at run time.** The layout (bowls, seeded start places, instruction) and the scoring (the
+  `scenes/checks.py` parts and the `scenes/rubrics.stack_bowls` level) are this repository's own copy of ORA's at
+  `ad39f728e`, `tasks/stack_bowls_ora.py`, each piece naming its ORA file. Fixtures ORA itself wrote at that commit
+  (`tests/data/stack_bowls/`, by `scripts/dev/stack_bowls_fixtures.py`) lock it: seeds 0–19 laid exactly, and ORA's
+  verdict on every recorded `stack_bowls` run (end and `r.finish()`) and on cases at each tolerance's edge, parts and
+  rubric to 1e-9. `verdict.json` keeps its format; its `source` names the copy, the ORA files and the commit. The
+  items below are how it was first built on the pinned ORA.
+
 - **Bowls:** add `stack_bowls` to `tasks/yam_station.py`: three bowls with the sizes and seeded start places of
   ORA's `ora/environment/backends/yam/scenes/stack_bowls.py`.
 - **Bowl geometry: port ORA's vessel builder; do not approximate it.**
