@@ -142,6 +142,9 @@ So `pi_driver.py` must:
     the model to `read` those paths. If not, add one line to `AGENTS.md.template` ("open a `[views]` path with
     `read`").
   - Pushed action reports carry their images already (`ActionEvents`).
+  - Codex also needed a separate `view_image` call per `[views]` path, so this costs no more than upstream. The
+    first Pi runs made 4–9 `read` calls an episode. Attaching the images to the `bash` result that printed them is
+    Phase 3e, measured as its own arm.
 
 ### 3.2 Charged clock (Phase 2b, after the first comparison)
 
@@ -317,7 +320,10 @@ Section 2, as specified: `stack_bowls`, ≥ 5 per arm, interleaved, on the wall 
 `docs/RESULTS.md` in `ora-async-pi`, with a dated entry in ORA's `internal/yam-station/latency-log.md` pointing at
 it.
 
-### Phase 2b: charged clock (~3–4 days, after Phase 2)
+### Phase 2b: charged clock (~3–4 days; deferred, not on the path to Phase 3)
+
+Decided 2026-12-03: comparisons run on the wall clock against B200 (TTFT median 0.23–0.34 s in the first Pi runs),
+so Phase 3 starts right after Phase 2. 2b is built only when a comparison needs model speed as a parameter.
 
 Steps:
 1. Pi out of the sandbox (3.1).
@@ -334,13 +340,14 @@ interleaved. A step that does not improve success or wall time is not kept as th
 
 | Step | Arm | ~Effort | Main measure |
 |---|---|---|---|
-| 3a | Tool library: ORA perception behind `vision` (6.3) | 2 days | success, steps to the first grasp |
-| 3b | Tutorial layer: planner, timing and examples in the kernel (6.4) | 2–3 days | success, failed or refused moves, wall time |
+| 3a | Tool library: ORA perception behind `vision`, through ORA's services (6.3) | 0.5–1 day | success, steps to the first grasp |
+| 3b | Tutorial layer: ORA's planner service, timing and examples (6.4) | 1–2 days | success, failed or refused moves, wall time |
+| 3e | `[views]` images attached to the `bash` result that printed them, instead of a `read` call each (3.1) | 0.5 day | model calls, task wall time |
 | 3c | System prompt: ORA's YAM manual content (6.2) | 1 day | success, refused moves |
 | 3d | Context: ORA's Context vNext in place of the baseline retention (6.1) | 1–2 days | request bytes, cache hit rate, model time; success unchanged |
 
-Order: 3a first, because without perception the agent finds the bowls by colour masks, and everything after it is
-measured with perception on. Steps 3b–3d are independent of each other once 3a is in, and can be built in parallel.
+Order: 3a and 3b are built in parallel; 3a is measured first, because without perception the agent finds the bowls
+by colour masks, and every later arm is measured with perception on. 3c–3e are independent of each other.
 
 **ORA evidence readers** go in alongside Phase 3. They are needed before any result is shown in ORA's tools:
 
@@ -406,16 +413,20 @@ typed-interface rework.
   - the upstream client library: `robot` (moves with `free=`, paths, `r.ik`, `r.reachable`, `dry_run`, guarded moves
     with `until`/`then`/`on`, compliance), `when`, `watch`, `viz` (ghost overlays, 3D views, marks) and `kernel`.
   - No perception models: the agent segments by colour and depth in its own code.
-- **Phase 3a:** `vision`. Upstream's template already has slots for a `vision` client (`import vision`,
-  `$VISION_ADDR`, `docs/VISION.md`). Its service is not in the public release.
-  1. First ask the upstream authors (same organisation, `fast-rua`) for that client and service, or find it on
-     fs-mbz.
-  2. If it cannot be had, write `vision/` as a thin client to ORA's resident services through a socket bound into
-     the sandbox: SAM3 (`vision_ground`, `vision_segment`), Contact-GraspNet (`grasp_plan`), PromptDA.
-     `ora/agent/model_services/clients.py` is used from the host-side proxy, not inside the sandbox.
-  3. Functions take an in-memory frame (`r.cameras()` output) and return masks, points and grasp poses as numpy,
-     usable inside `kernel.queue(fn)`.
-  4. Its manual goes into `docs/VISION.md` and the template's vision slot.
+- **Phase 3a:** `vision`, the way ORA reaches its perception (decided 2026-12-03). The GPU services stay where and
+  as ORA runs them, reached over their HTTP APIs. Nothing new is deployed, and no GPU is used on this host for
+  perception.
+  - **Services:** SAM3 and Contact-GraspNet on B200 (`ORA_SAM_PORT` 8314, `ORA_GRASP_PORT` 8315, through the same
+    tunnel as the model), and PromptDA on this host (`:8770`). Readiness is ORA's own qualification report
+    (`~/yuanbo/yam-data/services/b200/qualification/`, as `services/b200/env.sh` reads it).
+  - **Host side:** a thin proxy outside the sandbox that uses the pinned ORA's
+    `ora/agent/model_services/clients.py` as ORA's host does. It holds the endpoints and any credentials, and logs
+    every request and result digest with its latency into the run.
+  - **Agent side:** one Unix socket bound into the sandbox (`$VISION_ADDR`, the slot upstream's template already
+    has). `vision/` is a client in the standard library plus numpy: it takes an in-memory frame (`r.cameras()`
+    output) and returns masks, points and grasp poses as numpy, usable inside `kernel.queue(fn)`.
+  - **Manual:** `docs/VISION.md`, in the template's vision slot.
+  - Upstream's own vision service is not waited for.
 - **ORA tools not ported:** the rest of ORA's toolkit (`ora/agent/toolkit/tools/`: `move_pose`, `grasp_execute`,
   `preview_move`, `check_task` and the others) are motion and inspection wrappers that upstream's `robot` and
   `viz` already cover, or that would need privileged data.
@@ -427,14 +438,18 @@ typed-interface rework.
     `r.move(qs, joints=names, times=...)` to run a planner's path;
   - no ORA tutorial content.
 - **Phase 3b:** ORA's tutorial mode as importable modules and runnable examples, not as a mode with its own
-  ceremony:
-  - `planner.py`: a cuRobo client kept alive in the kernel namespace, with the world built once from depth and
-    updated incrementally. From `ora/agent/code_mode/curobo_client.py`.
-  - `timing.py`: pure-NumPy retiming into `r.move(qs, times=t, joints=names)`. From
+  ceremony. cuRobo is reached the way ORA reaches it, as a service, not run in the sandbox:
+  - **Planner:** ORA's planner service (`ora planner serve`, a warm cuRobo V2 worker). `curobo_client.py` (standard
+    library plus numpy, cuRobo's classes and calls forwarded unchanged) is bound into the sandbox and reaches the
+    service through a socket the host proxies, as the vision client does. The agent keeps its planner object and
+    voxel world in the kernel namespace, so the world is built once and updated.
+  - **Timing:** `timing.py`, pure-NumPy retiming into `r.move(qs, times=t, joints=names)`. From
     `ora/agent/code_mode/typed/open_timing.py`.
-  - `examples/`: the tutorial steps rewritten on upstream's API. From `ora/policy/tutorials/primitives-v1-background/`.
-  - These paths are on ORA branch `yuanbo/end-correction-D-keep`. Phase 0 checks that cuRobo runs in the libs
-    Python on M2's GPU (upstream `scripts/agent/gpu_bwrap.sh`); without it 3b is skipped on M2.
+  - **Examples:** `examples/`, the tutorial steps rewritten on upstream's API. From
+    `ora/policy/tutorials/primitives-v1-background/`.
+  - The ORA paths are on branch `yuanbo/end-correction-D-keep`.
+  - Where the planner service runs (this host's 8 GB GPU next to MuJoCo's EGL, or B200) is decided when 3b starts,
+    by measured GPU memory.
 
 ## 7. Merges
 
