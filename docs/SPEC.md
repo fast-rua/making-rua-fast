@@ -390,7 +390,16 @@ by colour masks, and every later arm is measured with perception on. 3c–3e are
 
 ## 6. The agent side: context, system prompt, tools, tutorial layer
 
-**Rule (owner, 2026-12-03): reuse ORA's leaf code; do not build a parallel version, and do not bring back ORA's control flow.** Leaf code means:
+**Rule (owner, 2026-12-03): reuse ORA's leaf code; do not build a parallel version, and do not bring back ORA's control flow.** ORA's prose is not leaf code. Its tool descriptions and policy texts were written for a synchronous,
+tool-only model, and they carry behaviour rules: "look before the next step", "re-plan after any world action", "Does
+not: ..." lists, required call orders, selection rituals. Of ORA's text the fork takes only:
+
+- facts: signatures, returned fields and frames, error codes, measured numbers, and the cell's physical dimensions and
+  limits;
+- never its behaviour rules.
+
+A manual the agent reads says what exists and what it returns; the agent decides how to use it. Each model-visible
+addition reports its size in AGENTS.md. Leaf code means:
 
 - service clients;
 - perception and grasp math;
@@ -446,7 +455,9 @@ typed-interface rework.
   - The sim world paragraph replaces the cell description.
   - Both texts are saved per run, and their SHA-256 recorded in `meta.json`.
 - **Phase 3c:** ORA's YAM content, compared section by section against upstream `MANUAL.md` and added only where it
-  says something the manual does not. The candidates are:
+  says something the manual does not. Only physical facts come in: pad and gripper dimensions, camera set and placement, depth noise by
+  material, how far the real arm lands short, the fence. None of `boundary-v1.md`'s acceptance and behaviour rules
+  come in. Budget: the addition stays under 3 KB. The candidates are:
   - `ora/policy/embodiments/yam-station/manual-public-geometry-v1.md`: pads, opening, TCP, camera set, the arm
     landing short;
   - `ora/policy/environments/yam/boundary-v1.md`: real depth noise, acceptance vs arrival vs grasp.

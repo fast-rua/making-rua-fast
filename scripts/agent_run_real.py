@@ -712,6 +712,10 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     if staggered:                                        # the sections before it say how an action starts
         facts = facts.replace("`kernel.start(fn)` (below)", "`kernel.queue(fn)` (below)")
     guide = open(PLAYBOOK).read().strip() + "\n\n" if playbook else ""
+    if guide and pi:                                     # the playbook's one Codex-only phrase (its shell's timeout)
+        codex_only = "(60 s; `yield_time_ms: 60000` in Codex)"
+        assert guide.count(codex_only) == 1, codex_only
+        guide = guide.replace(codex_only, "(60 s: `timeout: 60` on Pi's bash)")
     text = text[:i] + work + (BEFORE_YOU_ACT if guidance else "") + (facts if time_facts else "") + guide + cell + \
         text[i:]
     if program_messages:
