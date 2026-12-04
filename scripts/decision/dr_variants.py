@@ -107,7 +107,8 @@ def agents_md_params(run: str) -> dict:
             **({"vision": True} if a.vision else {}),
             # the discipline as the run recorded it (meta.json, since it existed: on by default for Pi later)
             **({"discipline": True} if ((meta.get("agents_md") or {}).get("discipline")) else {}),
-            **({"codex_rules": True} if ((meta.get("agents_md") or {}).get("codex_rules")) else {})}
+            **({"codex_rules": True} if ((meta.get("agents_md") or {}).get("codex_rules")) else {}),
+            **({"task_in_prompt": True} if ((meta.get("agents_md") or {}).get("task_in_prompt")) else {})}
 
 
 def tree(commit: str) -> str:

@@ -678,7 +678,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
-              vision: bool = False, discipline: bool = False, codex_rules: bool = False) -> str:
+              vision: bool = False, discipline: bool = False, codex_rules: bool = False,
+              task_in_prompt: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -758,6 +759,10 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
         text = open(DISCIPLINE_MD).read() + text
     if codex_rules:                                      # Pi: Codex's general rules, before everything else
         text = open(CODEX_RULES_MD).read() + text
+    if task_in_prompt:                                   # the task is the first user message, not part of AGENTS.md
+        section = f"# Task\n\n{instruction.strip()}\n\n"
+        assert text.count(section) == 1, "AGENTS.md's task section"
+        text = text.replace(section, "")
     return text
 
 
@@ -1621,7 +1626,12 @@ def main():
                     "once by its hash), so that a decision replay needs no reconstruction")
     ap.add_argument("--pi-retries", type=int, default=3,
                     help="--agent pi: Pi's retries of a failed model request (2, 4, 8 ... s apart; 0: none)")
-    ap.add_argument("--prompt", default=ar.PROMPT, help="the first user message (AGENTS.md carries the rest)")
+    ap.add_argument("--prompt", default=None, help="the first user message (default: the task's instruction, or "
+                    "with --no-task-in-prompt the fixed line that points at AGENTS.md)")
+    ap.add_argument("--task-in-prompt", action=argparse.BooleanOptionalAction, default=True,
+                    help="the task's instruction is the first user message and AGENTS.md has no task section (the same "
+                         "AGENTS.md for every task); --no-task-in-prompt: the task in AGENTS.md, the first message "
+                         "pointing at it, as before 2026-12-04")
     ap.add_argument("--robot", default="tcp:127.0.0.1:7410", help="robotd's address")
     ap.add_argument("--towel", default=None, metavar="[WxH][:COLOUR]",
                     help=f"the towel's size in cm and colour (default {real_yam.TOWEL['w_cm']}x{real_yam.TOWEL['h_cm']}"
@@ -1735,6 +1745,8 @@ def main():
         task = real_yam.TASKS[a.task]
         instruction = a.instruction or task.instruction(towel)
     pi = a.agent in ("pi", "pi-standin", "vision-standin")
+    if a.prompt is None:
+        a.prompt = instruction.strip() if a.task_in_prompt else ar.PROMPT
     if a.agent == "vision-standin" and not a.vision:
         ap.error("--agent vision-standin exercises vision: it needs --vision")
     PI_PROFILE = PI_PROFILES[a.pi_profile]
@@ -1769,7 +1781,8 @@ def main():
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                         playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
-                              discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules))
+                              discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules,
+                              task_in_prompt=a.task_in_prompt))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1999,13 +2012,15 @@ def main():
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                               playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
-                              discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules))
+                              discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules,
+                              task_in_prompt=a.task_in_prompt))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md")),
                              "discipline": ({"file": os.path.relpath(DISCIPLINE_MD, ROOT), "sha256": hashlib.sha256(
                                  open(DISCIPLINE_MD, "rb").read()).hexdigest()} if pi and a.pi_discipline else None),
                              "codex_rules": ({"file": os.path.relpath(CODEX_RULES_MD, ROOT), "sha256": hashlib.sha256(
-                                 open(CODEX_RULES_MD, "rb").read()).hexdigest()} if pi and a.pi_codex_rules else None)}
+                                 open(CODEX_RULES_MD, "rb").read()).hexdigest()} if pi and a.pi_codex_rules else None),
+                             "task_in_prompt": a.task_in_prompt}
         for gd in (None, history):
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
             ar.git(ws, "add", "AGENTS.md", git_dir=gd)
