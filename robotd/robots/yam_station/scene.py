@@ -129,6 +129,11 @@ class Part:
     solimp: tuple | None = None    #   touching pair sets the contact's parameters
     priority: int = 0
     condim: int = 4
+    mesh: object = None            # shape "mesh": its points and faces (vessel.Mesh: vertices, faces; no faces: the
+                                   #   convex hull of the points), in the part's frame
+    contype: int = 1               # MuJoCo's contact bits (two geoms touch when one's contype meets the other's
+    conaffinity: int = 1           #   conaffinity): 0, 0 for a part that is only seen (see build_spec)
+    group: int = 0                 # geom group: 3 is hidden from the cameras (a part that only collides)
 
 
 @dataclass
@@ -148,6 +153,10 @@ class Obj:
     solimp: tuple | None = None
     priority: int = 0
     condim: int = 4
+    mesh: object = None            # the main geom's mesh, contact bits and group (see Part)
+    contype: int = 1
+    conaffinity: int = 1
+    group: int = 0
     hollow: bool = False           # a thin shell (a ping-pong ball): inertia of the surface, not of a solid
     air: bool = False              # air drag and lift (MuJoCo's ellipsoid fluid model; needs SceneConfig.air)
     drag: float = 0.25             # with air: MuJoCo's blunt drag coefficient (C rho A v^2: 0.25 is a sphere's Cd 0.5)
@@ -387,10 +396,20 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
         body = wb.add_body(name=o.name, pos=list(o.pos), quat=list(o.quat))
         if not o.fixed:
             body.add_freejoint(name=f"{o.name}_free")
+        meshes = {}                             # one asset per distinct mesh of the object (a vessel's 20 wedges: one)
         for p in object_parts(o):
+            mesh = {}
+            if p.shape == "mesh":
+                if p.mesh not in meshes:
+                    meshes[p.mesh] = f"{o.name}_mesh{len(meshes)}"
+                    made = spec.add_mesh(name=meshes[p.mesh], uservert=[v for pt in p.mesh.vertices for v in pt])
+                    if p.mesh.faces:
+                        made.userface = [v for face in p.mesh.faces for v in face]
+                mesh = {"meshname": meshes[p.mesh]}
             g = body.add_geom(name=p.name, type=GEOM_TYPES[p.shape], size=list(p.size), pos=list(p.pos),
                               quat=list(p.quat), mass=p.mass, rgba=list(p.rgba), friction=list(p.friction),
-                              condim=p.condim, priority=p.priority)
+                              condim=p.condim, priority=p.priority, contype=p.contype, conaffinity=p.conaffinity,
+                              group=p.group, **mesh)
             if p.solref is not None:
                 g.solref = list(p.solref)
             if p.solimp is not None or p.solref is not None:     # (dmin, dmax, width[, midpoint, power])
@@ -421,7 +440,10 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
         # pinch holds (5-50 N, lift, carry, shake) and the knot primitives came out the same with either
         spec.option.solver = mujoco.mjtSolver.mjSOL_CG
 
-    object_geoms = {p.name for o in cfg.objects for p in object_parts(o)}
+    # The objects' geoms that touch anything (not a part that is only seen, contype = conaffinity = 0, which stays so).
+    # A vessel's wall wedges (contype 8, vessel.py) are among them: they take the cloth's and the ropes' bits as any
+    # object does, and still never meet each other (no geom's conaffinity has bit 8).
+    object_geoms = {p.name for o in cfg.objects for p in object_parts(o) if p.contype or p.conaffinity}
     # Cloth (collision bit 2) touches the table, the floor, objects and the cloth pads, but not the arm links: their
     # collision geometry is each mesh's convex hull, far larger than the real parts (the gripper housing's hull
     # reaches down around the fingers and traps cloth between itself and the pads).
@@ -583,13 +605,15 @@ def _facet_points() -> dict:
 
 
 GEOM_TYPES = {"box": mujoco.mjtGeom.mjGEOM_BOX, "cylinder": mujoco.mjtGeom.mjGEOM_CYLINDER,
-              "sphere": mujoco.mjtGeom.mjGEOM_SPHERE, "capsule": mujoco.mjtGeom.mjGEOM_CAPSULE}
+              "sphere": mujoco.mjtGeom.mjGEOM_SPHERE, "capsule": mujoco.mjtGeom.mjGEOM_CAPSULE,
+              "mesh": mujoco.mjtGeom.mjGEOM_MESH}
 
 
 def object_parts(o: Obj) -> list:
     """An object's geoms: its main one (named <name>_geom, at the body origin) and then its parts."""
     main = Part(f"{o.name}_geom", o.shape, o.size, mass=o.mass, rgba=o.rgba, friction=o.friction, solref=o.solref,
-                solimp=o.solimp, priority=o.priority, condim=o.condim)
+                solimp=o.solimp, priority=o.priority, condim=o.condim, mesh=o.mesh, contype=o.contype,
+                conaffinity=o.conaffinity, group=o.group)
     return [main] + list(o.parts)
 
 
