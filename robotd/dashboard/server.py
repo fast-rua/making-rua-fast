@@ -9,6 +9,9 @@ only the operator's requests: freeze and soft (latched operator stops), release,
 It also runs programs (programs.py): your Python files (--programs) and the repository's examples, one at a time, each
 as its own process against the driver. FREEZE, SOFT and OFF also stop the running program.
 
+The Model saw tab (observations.py, --runs) lists the images the model received in the episode on this driver,
+newest first, from the run's files: read only, in a thread of its own, never through the driver.
+
 It listens on localhost only, unless given --host and a --token. Requests that act on the robot need the
 X-Dashboard header, which a page from another site cannot send without a CORS preflight that this server never grants,
 and the Host header must be one this server answers to (no DNS rebinding).
@@ -31,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 import robot
+from robotd.dashboard.observations import Observations
 from robotd.dashboard.programs import ProgramError, ProgramManager
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -49,8 +53,10 @@ class Hub:
     """Everything the page shows, refreshed by background threads; the HTTP handlers only read it."""
 
     def __init__(self, addr: str, state_hz=20.0, camera_hz=3.0, stride=4, max_points=25000, crop=None,
-                 jpeg_width=480, programs_dir: str | None = None, examples_dir: str | None = EXAMPLES):
+                 jpeg_width=480, programs_dir: str | None = None, examples_dir: str | None = EXAMPLES,
+                 runs: str | None = None):
         self.addr = addr
+        self.obs = Observations(runs, addr) if runs else None   # the images the model saw (read only, own thread)
         self.programs = (ProgramManager(programs_dir, examples_dir, addr,
                                         on_event=lambda kind, text, **i: self.log(kind, text, **i))
                          if programs_dir else None)
@@ -98,6 +104,8 @@ class Hub:
     def start(self):
         for target, name in ((self._state_loop, "dash-state"), (self._camera_loop, "dash-cameras")):
             threading.Thread(target=target, daemon=True, name=name).start()
+        if self.obs is not None:
+            self.obs.start()
 
     def _connect(self, name: str, timeout: float) -> robot.Robot:
         r = robot.connect(self.addr, name=name)
@@ -459,6 +467,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, blob, "application/octet-stream")
         if path.startswith("/api/programs"):
             return self._programs_get(path, query)
+        if path == "/api/obs":                               # the images the model saw (observations.py)
+            if hub.obs is None:
+                return self._json({"runs": None, "entries": [], "seq": 0})
+            return self._json(hub.obs.snapshot())
+        if path.startswith("/api/obs/img/"):
+            n = os.path.splitext(os.path.basename(path))[0]
+            data, ctype = hub.obs.image(int(n), thumb="thumb" in query) if hub.obs is not None and n.isdigit() \
+                else (None, None)
+            if data is None:
+                return self._send(404, b"no such image", "text/plain")
+            return self._send(200, data, ctype)
         if path.startswith("/api/view/"):
             name = os.path.splitext(os.path.basename(path))[0]
             with hub.lock:
@@ -558,13 +577,19 @@ def main():
     ap.add_argument("--programs", default="~/robot-programs", help="your programs: run, edit, add, delete here")
     ap.add_argument("--examples", default=EXAMPLES, help="read-only example programs to run or copy")
     ap.add_argument("--no-programs", action="store_true", help="a viewer only: no programs tab")
+    home_runs = os.path.join(os.path.expanduser(os.environ.get("ROBOT_HOME", "~/robot-cell")), "agent-runs")
+    ap.add_argument("--runs", default=home_runs if os.path.isdir(home_runs) else None, metavar="DIR",
+                    help="the episodes' run directories (default $ROBOT_HOME/agent-runs): the Model saw tab shows the "
+                         "images the model received in the newest run on this driver (meta.json robotd.addr = "
+                         "--addr). 'none': no tab")
     args = ap.parse_args()
     if args.host not in LOOPBACK and not args.token:
         ap.error(f"--host {args.host} would let anyone who can reach this machine press the stop buttons and park: "
                  "add --token <secret>")
     hub = Hub(args.addr, camera_hz=args.camera_hz, stride=args.stride, max_points=args.max_points,
               crop=[float(v) for v in args.crop.split(",")],
-              programs_dir=None if args.no_programs else args.programs, examples_dir=args.examples)
+              programs_dir=None if args.no_programs else args.programs, examples_dir=args.examples,
+              runs=None if (args.runs or "none") == "none" else args.runs)
     hub.start()
     httpd = serve(hub, args.host, args.port, args.token)
     shown = "localhost" if args.host in LOOPBACK else args.host
@@ -576,6 +601,8 @@ def main():
         pass
     finally:
         hub.stop_event.set()
+        if hub.obs is not None:
+            hub.obs.stop_event.set()
         if hub.programs is not None:
             hub.programs.stop("the dashboard is shutting down")
         httpd.server_close()

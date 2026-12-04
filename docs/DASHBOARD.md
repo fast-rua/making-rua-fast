@@ -49,6 +49,21 @@ cameras while you move nothing, and every motion request is refused.
   and the dashboard's own actions with the time the driver took to acknowledge them.
 - **Bottom bar: the stop.**
 
+## Model saw
+
+The right panel's **Model saw** tab is the browser's fallback to the terminal UI's inline images (`scripts/tui`): the
+images the model received in the episode on this dashboard's driver, newest first, each under the time, the bash
+call or the message it came with (the `[views]` images attached to a bash result, `after-NAME.png`, the images in an
+action's report, a `kernel.push` or a look). Click one to see it whole; click again or Escape to close it.
+
+- **Which episode:** `--runs DIR` (default `$ROBOT_HOME/agent-runs`; `none` turns the tab off) holds the episodes' run
+  directories; the tab shows the newest run whose `meta.json` names this dashboard's `--addr` as its driver
+  (`robotd.addr`) and is starting or running, else the last one that ran there. Simulated episodes beside the real
+  one run on drivers of their own and are left out.
+- **Read only:** a thread of its own reads the run's files (`robotd/dashboard/observations.py`, through
+  `tui/adapter.py`) and serves only the images its list names; nothing goes through the driver, so it is never on
+  the control path.
+
 ## Programs
 
 The right panel's **Programs** tab runs, edits and stops the programs that drive the robot.

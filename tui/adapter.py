@@ -158,7 +158,8 @@ class Adapter:
     """Lines of the run's files -> UI operations. One instance per run; `ops()` gives what is new since the last call
     (live), in time order."""
 
-    def __init__(self, run: str):
+    def __init__(self, run: str, tools: bool = True):
+        """tools=False: Pi's records only (no robotd log, vision calls or kernel queue; the dashboard's images)."""
         self.run = run
         self.meta = read_json(os.path.join(run, "meta.json"), {}) or {}
         self.paths = SandboxPaths(run)
@@ -170,11 +171,14 @@ class Adapter:
             (Tail(os.path.join(run, "pi", "rpc.jsonl")), self.rpc),
             (Tail(os.path.join(run, "pi", "driver.jsonl")), self.driver),
             (Tail(os.path.join(run, "pi", "events.jsonl")), self.standin),
-            (Tail(os.path.join(run, "workspace", ".robot", "events", "queue.jsonl")), self.tools.queue),
-            (Tail(os.path.join(run, "vision", "calls.jsonl")), self.tools.vision),
-            *([(Tail(os.path.join(record, "requests.jsonl"), int(rd.get("requests_offset") or 0), ROBOT_KEEP), self.robot)]
-              if record else []),
         ]
+        if tools:
+            self.sources += [
+                (Tail(os.path.join(run, "workspace", ".robot", "events", "queue.jsonl")), self.tools.queue),
+                (Tail(os.path.join(run, "vision", "calls.jsonl")), self.tools.vision),
+                *([(Tail(os.path.join(record, "requests.jsonl"), int(rd.get("requests_offset") or 0), ROBOT_KEEP),
+                    self.robot)] if record else []),
+            ]
         self.last_wall, self.standins, self.reports, self.calls = None, 0, set(), {}
 
     def image(self, path: str, wall: float | None, caption: str | None = None) -> dict | None:
