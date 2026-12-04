@@ -68,6 +68,14 @@ prompt (from the first request) and of the client tree, a key audit (the key in 
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
 scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command).
 
+--planner (Phase 3b, off by default) serves ORA's cuRobo V2 planner to the agent (scripts/planner_service.py): ORA's
+own `ora planner serve`, from the ORA checkout $ORA_PLANNER under $CUROBO_V2_PYTHON, started and warmed before the
+agent's clock starts, on this station's URDF and base poses; the sandbox reaches it only through
+/run/robot-api/planner.sock ($CUROBO_BRIDGE_URL), every call logged in RUN/planner/calls.jsonl (service.json, the
+worker's log and the robot file beside it). The agent gets planner/ (ORA's curobo_client.py with its transport,
+ORA's open_timing behind planner/timing.py, the examples from ORA's tutorial) and docs/PLANNER.md, read-only, and
+AGENTS.md gets PLANNER.md after the manual. meta.json's planner records the service and a summary of its calls.
+
 RUNS/<tag>/ is agent_run.py's (meta.json, verdict.json, workspace/, workspace.git/, codex/, sandbox/, logs/), plus
 witness/, before.json and the video. At the end, scripts/run_log.py makes it the episode's complete log: robotd/ gets
 the episode's window of robotd's recording (its requests, tick files and program sources), and timeline.jsonl and
@@ -180,7 +188,10 @@ REAL_WORLD = (
     "leave moving\n  keeps moving while you read, think or write code, and someone may be watching remotely who can "
     "stop or park\n  the arms at any time.")
 REAL_CELL = os.path.join(ROOT, "docs", "REAL_CELL.md")    # the cell's description, copied before the manual
-PLAYBOOK = os.path.join(ROOT, "docs", "AGENT_PLAYBOOK.md")  # --playbook: the worked guide, before the cell's description
+PLAYBOOK = os.path.join(ROOT, "docs", "AGENT_PLAYBOOK.md")
+PLANNER_MD = os.path.join(ROOT, "docs", "PLANNER.md")      # --planner: after the manual in AGENTS.md
+PLANNER_CODE = ["planner", "docs/PLANNER.md"]             # --planner: bound read-only beside the robot client
+PLANNER_SOCK = "planner.sock"                             # --planner: in the sandbox's socket directory  # --playbook: the worked guide, before the cell's description
 # Advice on how to work, in the prompt only with --advice (the 2026-11-05 episodes had it; the default is facts).
 REAL_WORK = """# Working on the real robot
 
@@ -613,7 +624,7 @@ instead:
 def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, streams_fps: float = 0.0,
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
-              playbook: bool = False, pi: bool = False) -> str:
+              playbook: bool = False, pi: bool = False, planner: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -623,7 +634,9 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     action gets it (ACTIONS_WAIT). staggered (needs push): actions are queued behind the running one (ACTIONS_STAGGER).
     playbook: docs/AGENT_PLAYBOOK.md after those sections, a worked guide to the kernel and the queue from the runs
     that went best (for models that need more than the sections give). pi: for Pi (--agent pi): the bash time
-    limit's line (agent_run.py's PI_TIMEOUT_LINE), and PI_AGENTS_MD where the text names Codex or its tools."""
+    limit's line (agent_run.py's PI_TIMEOUT_LINE), and PI_AGENTS_MD where the text names Codex or its tools.
+    planner (--planner): the planner's socket in the sockets line and docs/PLANNER.md after the manual; without it the
+    text is as it was before --planner existed (tests/test_planner_launcher.py)."""
     clock = sim or "realtime"
     text = ar.render_agents_md(instruction, False, wall_h, started, None, clock, memory, pi=pi)
     world = ar.WORLD[clock]
@@ -669,6 +682,12 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
             text = text.replace(old, new)
         text = PI_YIELD_BULLET.sub("", text)
         assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
+    if planner:
+        old = "the robot's two sockets (the driver, and the cameras\n  behind `r.cameras()`)."
+        assert old in text, old
+        text = text.replace(old, "the robot's two sockets (the driver, and the cameras\n  behind `r.cameras()`) "
+                                 "and the planner's (`planner.connect()`, docs/PLANNER.md).")
+        text = text.rstrip("\n") + "\n\n" + open(PLANNER_MD).read().strip() + "\n"
     return text
 
 
@@ -689,7 +708,7 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
-                 pi: bool = False, prune: tuple = (20, 4)) -> list:
+                 pi: bool = False, prune: tuple = (20, 4), planner: bool = False) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
@@ -740,6 +759,8 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
     if recordings:
         binds += ["--ro-bind", recordings, RECORDINGS]
         extra += ["--setenv", "ROBOT_RECORDING_DIR", RECORDINGS]
+    if planner:                                          # the planner service's socket (scripts/planner_service.py)
+        extra += ["--setenv", "CUROBO_BRIDGE_URL", f"unix:{ar.SOCKS}/{PLANNER_SOCK}"]
     if events:
         extra += ["--setenv", "ROBOT_KERNEL_EVENTS", events]
         if staggered:
@@ -1316,6 +1337,10 @@ def main():
                          "request, scripts/agent/pi_context.js; 0: never)")
     ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
                     "always, the newest monitor* image)")
+    ap.add_argument("--planner", action="store_true",
+                    help="ORA's cuRobo V2 planner service for the agent (scripts/planner_service.py, docs/PLANNER.md): "
+                         "started outside the sandbox, reached through one socket, every call logged in "
+                         "RUN/planner/calls.jsonl")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1365,7 +1390,7 @@ def main():
     if a.print:
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                        playbook=a.playbook, pi=pi))
+                        playbook=a.playbook, pi=pi, planner=a.planner))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1426,7 +1451,7 @@ def main():
     for sub in ("sock", "egress", "host", "tmp"):
         os.makedirs(os.path.join(tmp, sub), mode=0o700)
     code = os.path.join(run, "sandbox", "robot-api")
-    for rel in ar.AGENT_CODE + ["docs/REAL_CELL.md"]:
+    for rel in ar.AGENT_CODE + ["docs/REAL_CELL.md"] + (PLANNER_CODE if a.planner else []):
         src, dst = os.path.join(ROOT, rel), os.path.join(code, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         if os.path.isdir(src):
@@ -1497,8 +1522,10 @@ def main():
                         "why_one_layer": "AppArmor here: no bwrap inside another sandbox (module docstring)"},
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
                        "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
-            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs"]),
-                            "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs"])},
+            "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["planner"] if a.planner else [])]),
+                            "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
+                                                            *(["planner"] if a.planner else [])])},
+            "planner": {"enabled": a.planner},
             "arms_start": state, "limits": {"wall_s": a.wall_h * 3600, "memory_gb": a.mem_cap_gb,
                                             "process_memory_gb": a.mem_cap_process_gb},
             "state": "starting", "started_utc": ar.utc(t_start), "ended_utc": None, "notes": []}
@@ -1508,6 +1535,7 @@ def main():
 
     notes = meta["notes"]
     agent = proxy = watchdog = witness = video = streams = t_agent = None
+    planner_svc = planner_proxy = None
     forwards = []
     end_reason, rc = None, None
     stopping = threading.Event()
@@ -1516,6 +1544,20 @@ def main():
     try:
         # ---- the sockets the sandbox reaches, the egress proxy, the scene before the agent
         forwards = [Forward(f"{tmp}/sock/robot.sock", *tcp(a.robot)), Forward(f"{tmp}/sock/cameras.sock", *tcp(cam_addr))]
+        if a.planner:                                    # ORA's planner service, warm before the agent's clock starts
+            import planner_service
+            os.makedirs(os.path.join(run, "planner"), exist_ok=True)
+            planner_svc = planner_service.Service(desc, os.path.join(run, "planner"),
+                                                  device=f"cuda:{a.gpu}" if a.sim else "cuda:0")
+            info = planner_svc.start()
+            planner_proxy = planner_service.Proxy(f"{tmp}/sock/{PLANNER_SOCK}", "127.0.0.1", planner_svc.port,
+                                                  planner_svc.token, os.path.join(run, "planner", "calls.jsonl"))
+            meta["planner"].update({k: info[k] for k in ("ora", "ora_commit", "argv", "robot_file", "arm_bases",
+                                                         "warm_s", "engine_ready_s", "gpu_mib_at_ready")},
+                                   robot_file_sha256=hashlib.sha256(open(info["robot_file"], "rb").read()).hexdigest(),
+                                   revision=info["ready"].get("revision"), session=info["ready"].get("session"),
+                                   socket=f"{ar.SOCKS}/{PLANNER_SOCK}", calls="planner/calls.jsonl")
+            print(f"planner: ready in {info['warm_s']} s, GPU {info['gpu_mib_at_ready']} MiB", flush=True)
         if pi:                                           # the key stays in this process: the model proxy adds it
             proxy = ar.ModelProxy(f"{tmp}/egress/model.sock", a.endpoint, key, a.tag, password, None,
                                   os.path.join(run, "pi", "requests.jsonl"), os.path.join(run, "pi", "first-request.json"))
@@ -1551,7 +1593,7 @@ def main():
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
                             a.agent in ("standin", "pi-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
-                            prune=(a.prune_images, a.prune_keep))
+                            prune=(a.prune_images, a.prune_keep), planner=a.planner)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -1573,7 +1615,7 @@ def main():
         with open(os.path.join(ws, "AGENTS.md"), "w") as f:
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                              playbook=a.playbook, pi=pi))
+                              playbook=a.playbook, pi=pi, planner=a.planner))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md"))}
         for gd in (None, history):
@@ -1773,6 +1815,13 @@ def main():
             meta["witness"] = {"frames": witness.frames, "period_s": a.witness_s, "errors": witness.errors}
         for fw in forwards:
             fw.close()
+        if planner_proxy is not None:                    # the planner: its calls, then the service closed
+            planner_proxy.close()
+            import planner_service
+            meta["planner"]["summary"] = planner_service.summary(os.path.join(run, "planner", "calls.jsonl"))
+        if planner_svc is not None:
+            meta["planner"]["gpu_mib_at_end"] = planner_svc.gpu_mib()
+            planner_svc.stop()
         if proxy is not None:
             proxy.close()
         if watchdog is not None:

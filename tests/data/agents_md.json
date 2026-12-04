@@ -1,0 +1,48 @@
+{
+ "commit": "dc5e78b",
+ "note": "AGENTS.md as scripts/agent_run_real.py --print agents-md printed it before --planner existed",
+ "cases": {
+  "pi-stack_bowls-s0-staggered": {
+   "argv": [
+    "--sim",
+    "stack_bowls",
+    "--seed",
+    "0",
+    "--agent",
+    "pi",
+    "--staggered",
+    "--print",
+    "agents-md"
+   ],
+   "bytes": 53267,
+   "sha256": "c8f530d37e35a911aee47e9bc720e3be4584f7335d6f9a3ef71c10ae11c4bce1"
+  },
+  "pi-stack_bowls-s0": {
+   "argv": [
+    "--sim",
+    "stack_bowls",
+    "--seed",
+    "0",
+    "--agent",
+    "pi",
+    "--print",
+    "agents-md"
+   ],
+   "bytes": 51841,
+   "sha256": "cb33d39670d43f19ece32744ccc70b2c7cb7c849889b4709207e7ee8d2278211"
+  },
+  "codex-stack_bowls-s0-lockstep": {
+   "argv": [
+    "--sim",
+    "stack_bowls",
+    "--seed",
+    "0",
+    "--lockstep",
+    "--print",
+    "agents-md"
+   ],
+   "bytes": 52066,
+   "sha256": "7accb090b2d23a6986e07299c6e1787c88169834b48cb53ea63b194fc6dbb99f"
+  }
+ }
+}

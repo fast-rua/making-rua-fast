@@ -128,3 +128,64 @@ places, the table top, the arms' start as their rest) and `physics` (each bowl's
 (`one_stack`, `centred`, `rise`, `upright`, `base_flat`, `arms_back`, each with its value), the `rubric` (level,
 condition, detail, values), the bowls' `poses` and the `ora` pin. A stack built by hand reads 6/6 and level 1.0; the
 bowls untouched read 3/6 (`upright`, `base_flat` and `arms_back` hold) and level 0.0.
+
+## The planner's ORA (Phase 3b, `--planner`)
+
+`ora planner serve`, the planner worker's raw engine command (`ora/environment/planners/curobo_v2/engine_calls.py`)
+and the agent's cuRobo client exist on ORA's branch `yuanbo/end-correction-D-keep`, not at the evaluator's pin above.
+The planner therefore has a pin of its own, `scripts/planner_service.py` `PIN` = `09cb6a24fac1df99e6bdff0c67d5384c5ca3e9c0`
+(the branch's head on 2026-12-03), a separate checkout named by `ORA_PLANNER` (default `$ROBOT_HOME/ora-planner`), made
+without touching any other checkout:
+
+```bash
+git clone --depth 1 --branch yuanbo/end-correction-D-keep file://<an ORA checkout> $ROBOT_HOME/ora-planner
+git -C $ROBOT_HOME/ora-planner checkout --detach 09cb6a24fac1df99e6bdff0c67d5384c5ca3e9c0
+export ORA_PLANNER=$ROBOT_HOME/ora-planner CUROBO_V2_PYTHON=<cuRobo V2 venv>/bin/python CUROBO_V2_ROOT=<cuRobo V2 at d17b54ce>
+```
+
+`planner_service.check()` refuses a checkout at another commit or with changed tracked files. The service (host and
+worker) runs under `CUROBO_V2_PYTHON` with the checkout on its `PYTHONPATH`, outside the sandbox; nothing of it is on a
+path the sandbox mounts (`tests/test_planner_launcher.py`).
+
+**What runs unchanged.** ORA's service, worker and engine (as a process); in the sandbox, `planner/curobo_client.py`
+and `planner/ora_typed/{open_timing,timing,errors,motion,wire}.py`, byte for byte (`tests/test_planner_library.py`
+holds their hashes and compares them with the checkout).
+
+**The adapters (the fork's own code).** `planner/transport.py` (HTTP over the Unix socket, given to the client through
+its `TRANSPORT` hook); `planner/__init__.py` (`connect`, `joints`, `TCP_TO_PLANNER`); `planner/timing.py` (this
+station's facts and the planner's FK handed to ORA's `open_timing.time_path`, its answer as `knots` and `times` for
+`r.move`); `planner/ora_typed/results.py` (a stand-in for ORA's `results.Record`, which `timing.py` subclasses and which
+would pull in ORA's whole sandbox library); `scripts/planner_service.py` (starting the service, the robot file, the
+proxy and its log).
+
+**Model and frames.** ORA's `yam_linear_4310` plans one arm on the URDF it is given: here the driver's own one-arm URDF
+(i2rt's links, the driver's joint, velocity and effort limits), less its `left_tcp`, which ORA adds as its tool frame
+(`TCP_IN_GRIPPER`: the same point as this station's TCP, the axes turned +90 degrees about z, `TCP_TO_PLANNER`). The
+right arm is the same chain (checked link by link), so one model plans both, in each arm's base frame, with the
+driver's `T_world_base` published as `--arm-bases`. ORA's physics cell lays its table 93 mm below the bases; here the
+table is the bases' plane. The planner never sees either world: it plans in the base frame, and the agent's voxel grid
+is built from this station's depth (examples/02), so the offset enters nothing. `tests/test_planner_live.py` checks
+the planner's FK against the driver's IK at 21 poses per arm (7e-8 m, 0.9 mrad at worst) and the planner's IK against
+the driver's model (21 of 21 per arm within 5 mm and 0.05 rad).
+
+**Not reused.** ORA's world builder for the planner (`ora/environment/controllers/depth_world.py`) is the worker's own
+pipeline (environment code over ORA's contracts, its GPU path in torch), which the raw engine does not run; the agent's
+world is the tutorial's own (`02_curobo_world.py`), adapted. ORA's `robot.checks` (`screen_path`, `support_path`,
+`contact_path`), `robot.timing.retime`/`Trajectory`, `robot.spec()`, the descriptor files and `robot.vision` are served
+by ORA's code-mode host, which this sandbox does not have.
+
+**The tutorial and the policy text.** `planner/examples/` is ORA's background tutorial set (primitives-v1's 01, 02, 04
+with primitives-v1-background's 00, 03, 05; the commit before Phase 3b's code holds them verbatim), changed where this
+robot's API differs, each change marked `fork:`. `docs/PLANNER.md` began as ORA's `code-mode-tutorial-v2.md` and
+`code-mode-background-primitives-v1.md` (verbatim in that commit) and is now a plain description of what exists and how
+to call it. Dropped from ORA's text, as rules of ORA's synchronous code mode that do not hold here (the driver checks
+every move on every tick, and the planner is optional):
+
+- "A move is plan, check, time, queue, verify" and the five required steps; "Execute only a path you retimed and
+  checked"; "always `retime`"; the re-check described as a safety net behind checks the agent must run;
+- the screen of every path before it runs (03's `run()` checks only with `check=True`) and any dry run;
+- "05 is the way to move here" / "build your own moves on it", and "plan the next segment ... in the same script, then
+  end your turn", "do not sleep or poll";
+- "Begin each turn with `Plan:`", the `BEFORE ACTUAL`/`AFTER ACTUAL` comparison, `robot.handoff` rules, the allowances
+  (`budget`, `script_query_limit`), "pass no tolerances", "declare contact only ...", the episode's external judgment
+  and `finish_episode` (this fork ends with `r.finish`).

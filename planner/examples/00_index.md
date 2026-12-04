@@ -1,79 +1,76 @@
 # Tutorials
 
-Short worked examples of the `robot` primitives, on objects your task does not have (a cup, a block, a coaster).
-Read one when you need it, then write your own code for your task in `/work`: these files are not importable and
-not a library. Every signature and field is in `/ora/robot.pyi`; these files only show how the calls fit together.
-A move is plan, check, time, queue, verify. The plan is the planner's chapter (cuRobo's: 01, 02), joint rows from
-where the arm will be; the rest is 03 and 05, the same for every planner and every robot. Here motions run in the
-background: `follow_joint_trajectory` and `gripper_command` always queue and answer at once, `wait=True` is refused
-(`use_background_actions`), and you are called again when the queue is empty. Start from 05, the way to move here.
+<!-- fork: from ORA's ora/policy/tutorials/primitives-v1-background/00_index.md (ORA 09cb6a24f); each change is
+marked `fork:`. Where ORA names its typed `robot` package, its host's checks or its descriptor files, this names the
+robot API here (docs/MANUAL.md), the kernel's queue and the planner package. -->
+
+Short worked examples of the planner, on objects your task does not have (a cup, a block, a coaster). Read one when
+you need it, then write your own code for your task in `/workspace`. Every signature and field is in
+`/opt/robot-api/planner/curobo_client.py` and `planner/timing.py`; these files only show how the calls fit together.
+(fork: ORA's are not importable; these run in the kernel, `python -m robot.kernel FILE`, in order 01, 02, 03, 05: each
+leaves its functions in the kernel's namespace, where your later calls and your `kernel.queue(fn)` actions use them.)
+(fork: ORA's index states a required order, plan, check, time, queue, verify, and calls 05 "the way to move here";
+both are dropped: these files show one way to use the planner, not a procedure. The planner is optional, and the
+driver checks every move whatever made it.) 01 and 02 are the planner's chapter (cuRobo's), joint rows from where the
+arm is or will be; 03 and 05 run them, in the kernel's queue so that planning overlaps motion.
 
 | File | Shows |
 |---|---|
 | `01_curobo_kinematics.py` | cuRobo's chapter: the planner, state, FK, IK of a batch from explicit seeds and every seed's outcome, an approach-tilt cone, the jaw's twin, a reachability map of a grid in one call; a free path and a straight line as joint rows |
-| `02_curobo_world.py` | cuRobo's chapter: depth to world points, the robot's own points out, voxels into the planner's layer as signed distance, carve or keep a mask, plan in it; the support height; a thin object; what the jaw holds, as spheres |
-| `03_move.py` | any planner: check, time and queue one path (`run()`), verify it from its report in the next script (`arrived()`); one refusal and its fix |
+| `02_curobo_world.py` | cuRobo's chapter: depth to world points, the robot's own points out, voxels into the planner's layer as signed distance, carve or keep a mask, plan in it; the support height; a thin object; what the jaw holds, as spheres; (fork:) the world of every fixed camera in one call, `world_from_depth`, and the same grid for the other arm, `for_arm` |
+| `03_move.py` | time and queue one path (`run()`, with cuRobo's own check of it if you ask), read how it ended in a later call (`arrived()`); one height mistake and its fix |
 | `04_debugging.md` | every refusal and stop, and what to change |
-| `05_queued_motion.py` | the way to move here, complete: plan each segment from the last `planned_end` (`wait=False`, the default) and queue it while the arm moves, end the script and let each report call you; a grasp and a lift in three scripts, the close's `stalled` read from its report; perception batched in one `robot.vision.ground_many` |
+| `05_queued_motion.py` | planning overlapped with motion: each segment planned from where the last queued one ends and queued while the arm moves; a grasp and a lift in three calls, the close's `stalled` read from its report |
 
 ## Frames
 
-- **world**: metres, +Z up. `robot.Pose`, `robot.current().pose(arm)`, the calibrations and every `robot.checks`
-  answer are in it.
-- **the tool frame** (`spec.tool_frame`): one frame for every arm pose a script reads and every goal it plans:
-  `robot.current().pose(arm)`, `robot.Pose.from_axes` (its local axes `spec.local_axes["approach"]`, where the
-  fingers point, and `["closing"]`, the jaw line), the descriptor's jaw geometry, held spheres, and the planner's
-  goals, FK and IK. A simulator's own pose in the raw observation may be another frame, named by its `pose_frame`.
-- **base**: each arm's own base. `robot.curobo` is cuRobo's client: every pose it takes or answers (a goal, FK, a
+- **world**: metres, +Z up (MANUAL, World frame). `r.state().ee[arm].T`, `r.cameras()`' `T` and every pose `r.move`
+  takes are in it, as 4 x 4 matrices of the TCP. (fork: ORA's `robot.Pose`, `robot.current()`.)
+- **the TCP**: where `r.move(T, ee=arm)` puts T, the centre between the fingertip pads; its z axis is where the
+  fingers point (the approach), its y axis the jaw line (fork: ORA's tool frame and `spec.local_axes`). The
+  planner's tool frame (`planner.tool_frames[0]`, ORA's `left_tcp`) is the same point turned a quarter turn about z:
+  `T_planner = T_tcp @ planner.TCP_TO_PLANNER` (01's `goal` and `tcp_world` convert; fork: ORA's tool frame is the
+  planner's).
+- **base**: each arm's own base. `planner.curobo` is cuRobo's client: every pose it takes or answers (a goal, FK, a
   voxel grid's pose) is in the planning arm's base frame. `planner.arm_bases[arm]` is that base in the world:
   `arm_bases[arm].multiply(pose)` carries a base pose to the world, `arm_bases[arm].inverse().multiply(...)` back.
-  One planner serves either of two arms, its world one grid in one arm's base: load it again before planning the
-  other (`MotionPlanner.connect(robot=curobo.DUAL_ROBOT)` plans both, its base the world, where it is not None). ORA's
-  own world, where it is served, is too: `robot.world.content(arm).grid` is laid out on the base's axes.
-- **the jaw's contact centre**: `contact_center_distance_m` (signed: negative where the tool frame lies ahead of the
-  pads' middle) along the approach axis from the tool frame (`/ora/robot/descriptor.json`,
-  `geometry.grippers[*].reference_parameters`). To put the contact centre at `p` with approach `a`, the goal is the
-  tool frame at `p - d * a`. Forgetting `d`, or its sign, is the most common height bug.
-- **cameras**: OpenCV (x right, y down, z forward), named in `spec.cameras` with their mounting.
-  `robot.calibration(camera)` has `K`, `camera_to_world` (4 x 4) and `mount` (a wrist camera moves with its arm).
-  `robot.depth(camera)` is metres along z, H x W; a pixel with no depth is not finite or not positive. Space no
-  camera has seen is not free, though a grid holds it as free (02).
+  One planner serves either arm, its joints `left_joint1..6` read as that arm's joints 1-6
+  (`planner.joints(r, arm)` names them for `r.move`), its world one grid in one arm's base: load it again before
+  planning the other (02's `for_arm`).
+- **the jaw's contact centre**: the TCP itself here (fork: ORA's `contact_center_distance_m` from its descriptor;
+  01's `CONTACT_M` is 0). The fingertips reach 2 mm past it (02's `PAD_INTERVAL_M`).
+- **cameras**: OpenCV (x right, y down, z forward). `r.cameras([name])[name]` is one grab: `rgb`, `depth` (metres
+  along z; 0 or NaN where there is none), `K` and `T` (world <- camera); `frame.points(mask)` back-projects a mask
+  to world points (MANUAL, Cameras and point clouds). Space no camera has seen is not free, though a grid holds it as
+  free (02).
 
 ## Units and orders
 
-- Metres, radians, seconds. One native action is `spec.native_action_s`; a trajectory has one point per action,
-  each joint at most `spec.max_joint_step_rad` from the last.
-- Quaternions: `robot.Pose` is `x, y, z, w` (ORA's order), `robot.curobo.Pose` is `w, x, y, z` (cuRobo's).
-  `curobo.Pose.from_xyzw(pose.tolist())` reads a `robot.Pose`'s numbers (still in the world: carry it to the base),
-  `robot.Pose(curobo_pose.to_xyzw()[0])` the other way; plain numbers leave the order unsaid.
-- A joint row is one arm's joints in `spec.joint_names` order; a path is rows per arm, `{arm: rows}`, of `spec.arms`.
+- Metres, radians, seconds. A timed path has one row every `planner.settings["interpolation_dt_s"]` (0.02 s),
+  `retime`'s `knots` and `times` (fork: ORA's native action and `max_joint_step_rad`).
+- Quaternions: `planner.curobo.Pose` is `w, x, y, z` (cuRobo's); `Pose.from_matrix(T)` and `.get_matrix()` read and
+  give 4 x 4 matrices, `robot.wxyz(T)` and `robot.xyzw(T)` a matrix's quaternion in either order.
+- A joint row is one arm's six joints in the planner's order; a path is rows per arm, `{arm: rows}`.
 
 ## Where the facts live
 
 Read them in code. A robot number typed from memory is a bug waiting for another robot.
 
-- `/ora/robot/spec.json` (`robot.spec()`): arms, joint names and limits, tool frame, finger links and joints,
-  local axes, cameras, the native action, the largest step per point, the longest trajectory, the motion profile;
-  with the open driver, `spec.get("table")` (None: no table is stated; measure the support, 02).
-- `/ora/robot/descriptor.json`: finger boxes, the contact centre, the nominal aperture.
-- `/ora/robot/motion-profile.json`, where the plan binds one: the fast pace, the settle, the jaw's forms.
-- The planner's own: `curobo.ROBOT`, `DUAL_ROBOT` (what `connect` reaches), `planner.settings` (IK seeds,
-  tolerances, the plan's dt), `planner.collision_cache["voxel"]` (its one voxel layer's dims and voxel size),
-  `joint_names`, `tool_frames`, `kinematics.lock_jointstate` (the fingers' locked joints, the robot file's: the open
-  jaw; `spec.finger_joints_at(opening)` gives them for a measured opening). `robot.world.content(arm).world_parameters`,
-  where ORA's world is served: its voxel size, margins and support tolerance (`robot.checks.SUPPORT_TOLERANCE_M`).
-- The current observation: `robot.joint_state`, `current()`, `gripper_state`, `depth`, `calibration`. Every
-  action publishes a new one; plan from it, not from an older one.
-- `robot.budget().native_actions`: what a trajectory may spend now. A result's `allowance_left`: the queries,
-  calls and actions this command has left.
+- `r.description`: the arms (`arms[arm]`: `joints`, `urdf`, `T_world_base`), joint velocity limits
+  (`velocity_limit`), the gripper's range, the cameras, the fence (fork: ORA's `/ora/robot/spec.json` and
+  descriptor).
+- The planner's own: `planner.joint_names`, `tool_frames`, `settings` (IK seeds, tolerances, the plan's dt),
+  `collision_cache["voxel"]` (its one voxel layer's dims and voxel size), `kinematics.get_joint_limits()`,
+  `kinematics.lock_jointstate` (the fingers' locked joints: the open jaw), `identity()` (the robot file, the
+  spheres).
+- The current state: `r.state()` (joints, TCP poses, grippers), `r.cameras()`. Plan from it, or from where the queue
+  leaves the arm (`kernel.planned_end()`), not from an older one.
 
 ## When the episode ends
 
-The official judgment is external and cannot be asked; when the task is done correctly the episode ends by itself,
-with nothing to submit. Entering the final state the task contract requires is when the task is judged; the contract
-and the run's rules say exactly what that state is and how it is judged. Reach it only as the very last step, after
-checking every other clause with the cameras and your own measurements, never to find out whether an arrangement
-passes; park away from it while you work. If a clause cannot be verified, keep working or end with `finish_episode`.
+No success signal comes back. Reach the final state the task requires only as the very last step, after checking
+every other clause with the cameras and your own measurements; park away from it while you work. Then
+`r.finish(summary)`. (fork: ORA's episode ends by itself on its external judgment, or with `finish_episode`.)
 
 ## Codes
 
@@ -85,13 +82,8 @@ What each means, in a few words; what to change for each is in `04_debugging.md`
 | | `.success` False | the goal solves, no clear path does (`path_blocked`; `get_interpolated_plan()` is the best one); or the start: `start_in_collision` (`RobotCollisionChecker(planner).validate(start.position[None])` False), `start_outside_limits` (`.get_bound(...)` not zero) |
 | your own height check (cuRobo has no support rule) | `goal_below_support` | the goal puts a fingertip, or the held load, below the surface under the hand |
 | `ik_solver.solve_pose` (`.success`, `.feasible`, per goal and seed) | True; `feasible` only | converged and feasible; clear and within the limits, the pose missed (`.position_error`) |
-| `screen_path` (`.status`) | `self_collision`, `table_collision`, `inter_arm_collision` | the robot model meets itself, the table, the other arm (each where the robot has one) |
-| `support_path`, `contact_path` | `below`; `blocked` | a row goes under the support; a link other than the allowed ones touches the world |
+| `RobotCollisionChecker(planner).check` (fork: ORA's `screen_path`) | `within_limits` False, `self_collision`, `world_collision` > 0 | past a limit, the robot model meets itself, meets your grid |
 | `retime` (`.reason`) | `paced_path_wrist_unwind`, `paced_motion_budget` | the wrist turns the long way round; the path does not fit the budget |
-| `follow_joint_trajectory`, raised `robot.TrajectoryRefused` (nothing ran) | `trajectory_start_discontinuous`, `trajectory_step_exceeds_limit`, `trajectory_joint_limit` | not from the measured joints; a step too large; past a limit |
-| | `self_collision`, `table_collision`, `inter_arm_collision` | the re-check's screen failed, where the robot's backend serves one |
-| | `trajectory_over_budget`, `guards_not_accepted` | longer than the budget; a tolerance was passed |
-| `follow_joint_trajectory`, ran (its report; `robot.action(action_id).results[-1]`: `error_code`) | `0`, `-4`, `-5` | reached; a guard stopped the arm on its path (`.stop` says which); it ended away from the goal |
-| `gripper_command`, ran (its report; `results[-1]`) | `stalled` | the jaw stopped short: something may be between the fingers (not proof of a grasp) |
-| either, `wait=True` | `use_background_actions` | nothing was queued: here no script waits for a motion; queue it, end the script and read its report |
-| any call | `robot.InvalidArguments`, `StaleTarget`, `LimitReached` | an argument (read `.fix`); a target from an old observation; the command's allowance is spent |
+| `r.move` in an action (its report) | `InvalidCommand`, `Aborted`, `Fault` | refused before it moved; it could not go on (`cannot_track`, a guard); a guard latched (MANUAL, Results and errors) |
+| `r.gripper` close (its Result) | reason `stalled` | the jaw stopped short: something may be between the fingers (not proof of a grasp) |
+| `kernel.queue` | raises | the queue is full (`kernel.QUEUE_MAX` waiting): nothing changed |
