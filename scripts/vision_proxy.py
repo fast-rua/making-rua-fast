@@ -246,10 +246,13 @@ class Services:
     def ready(self) -> dict:
         """Each configured service's GET /healthz, required ready and warm with the capabilities used here;
         RuntimeError if not. {name: its identity}."""
-        for name, service in self.services.items():
+        for name, service in list(self.services.items()):
             try:
                 h = service.call("GET", "/healthz")
             except Refused as e:
+                if name in OPTIONAL_HEALTH:                 # an optional service that is not there: left out
+                    self._drop(name, f"{name} at {service.url}: {e}")
+                    continue
                 raise RuntimeError(f"{name} at {service.url}: {e}") from None
             if name in HEALTH:
                 kind, capabilities = HEALTH[name]
@@ -260,12 +263,21 @@ class Services:
                 kind, schema = OPTIONAL_HEALTH[name]
                 ok = (h.get("schema") == schema and h.get("service") == kind
                       and h.get("warmup_complete") is True)
+            if not ok and name in OPTIONAL_HEALTH:
+                self._drop(name, f"{name} at {service.url} is not a ready {kind} service")
+                continue
             if not ok:
                 raise RuntimeError(f"{name} at {service.url} is not a ready {kind} service: "
                                    + json.dumps({k: h.get(k) for k in ("schema", "ready", "warmup_complete", "service",
                                                                        "capabilities")}))
             self.health[name] = {k: h[k] for k in IDENTITY if k in h}
         return self.health
+
+    def _drop(self, name: str, why: str) -> None:
+        """An optional service that is not reachable or not ready: its calls answer `unavailable`, the rest run."""
+        del self.services[name]
+        self.health[name] = {"unavailable": why}
+        print(f"vision_proxy: {why}: left out (optional)", file=sys.stderr, flush=True)
 
     def describe(self) -> dict:
         funcs = [op for op, svc in SERVICE_OF.items() if svc in self.services]

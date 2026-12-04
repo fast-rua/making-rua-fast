@@ -685,6 +685,11 @@ def _serve_control(driver: Driver, conn, done: threading.Event):
                 elif op == "set_poses":                          # privileged sim scene animation (e.g. shell game dealer)
                     poses = req.get("poses") or {}
                     driver.backend.set_object_poses(poses)
+                    for scene, marks in (req.get("mark") or {}).items():    # e.g. the dealer's {"shell_game": {"shuffled": true}}
+                        info = driver.backend.cfg.noise_info
+                        if info is None:
+                            driver.backend.cfg.noise_info = info = {}
+                        info.setdefault(scene, {}).update(marks)
                     result = {"t": driver.c.t, "n": len(poses)}
                 elif op == "status":
                     result = {"t": driver.c.t, "finished": driver.finished, "clients": sorted(driver.clients.values())}

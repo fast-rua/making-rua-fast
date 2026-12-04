@@ -273,9 +273,11 @@ def check(backend) -> dict:
     decoys_lifted = [n for n in decoys if cups[n]["lifted"]]
     # Also ensure no decoy cup was somehow placed on top of the ball
     any_decoy_covering = any(cups[n]["dist_to_ball_m"] < 0.045 and not cups[n]["lifted"] for n in decoys)
-    success = bool(win_revealed and not decoys_lifted and not any_decoy_covering)
+    shuffled = bool(info.get("shuffled"))               # set by the dealer's last frame: before it the ball lies
+    success = bool(shuffled and win_revealed and not decoys_lifted and not any_decoy_covering)   # in view
     return {
         "success": success,
+        "shuffled": shuffled,
         "target_cup": target_cup,
         "ball_xyz": [round(float(v), 4) for v in ball_T[:3, 3]],
         "winning_cup_revealed": win_revealed,

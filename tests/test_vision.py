@@ -725,3 +725,15 @@ def test_track_end_to_end_and_unavailable_when_not_configured(tmp_path):
     finally:
         px_on.close()
         m_on.close()
+
+
+def test_an_optional_service_that_is_not_there_is_left_out(mock):
+    """robotrack is optional: a configured URL nobody answers leaves it out, and sam3/grasps still start."""
+    import socket
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+    urls = dict(mock.urls())
+    urls["robotrack"] = f"http://127.0.0.1:{port}"
+    svc = VP.Services(urls)
+    health = svc.ready()
+    assert "robotrack" not in svc.services and "unavailable" in health["robotrack"]
+    assert "track" not in svc.describe()["functions"] and "ground" in svc.describe()["functions"]

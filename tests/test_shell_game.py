@@ -33,3 +33,11 @@ def test_interactive_replaces_only_the_ending_line():
     i = plain.index(old)
     assert seen[:i] == plain[:i] and "interactive session with a human operator" in seen[i:]
     assert seen[seen.index("# Before you act"):] == plain[plain.index("# Before you act"):]
+
+
+def test_the_check_counts_only_a_shuffled_game():
+    """Before the dealer's last frame marks the game shuffled, the ball lies in view and no reveal counts."""
+    import inspect
+    from tasks import shell_game as SG
+    src = inspect.getsource(SG.check)
+    assert 'info.get("shuffled")' in src and "shuffled and win_revealed" in src

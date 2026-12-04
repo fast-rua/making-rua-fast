@@ -104,11 +104,13 @@ def run_shuffle(ctl_addr: str, seed: int, n_swaps: int, cover_s: float, swap_s: 
     conn = rpc.connect(ctl_addr)
     try:
         t0 = time.monotonic()
-        for t_frame, poses in frames:
+        for k, (t_frame, poses) in enumerate(frames):
             now = time.monotonic() - t0
             if t_frame > now:
                 time.sleep(t_frame - now)
-            rpc.send(conn, {"op": "set_poses", "poses": poses})
+            last = k == len(frames) - 1                  # the check counts only a shuffled game
+            rpc.send(conn, {"op": "set_poses", "poses": poses,
+                            **({"mark": {SG.SCENE: {"shuffled": True}}} if last else {})})
             rep = rpc.recv(conn)
             if not rep.get("ok"):
                 raise RuntimeError(f"set_poses failed: {rep.get('error')}")
