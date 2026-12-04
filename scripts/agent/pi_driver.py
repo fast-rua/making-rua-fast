@@ -31,7 +31,11 @@ The contract (docs/SPEC.md 3.1, as corrected for Pi 1.3.0):
   messages go out by the command once Pi settles. Messages already in the session that no request carried before an
   aborted run settled (the abort cut off the request that was to read them) make the next command "resume", which
   starts a turn with a one-line harness note.
-- Each request's record (pi_context.js) names the messages it is the first to carry (carries_new).
+- Each request's record (pi_context.js) names the messages it is the first to carry (carries_new), and a move of the
+  images' cutoff if it made one (a prune: stats["prunes"]).
+- finished() (the episode may end): idle for linger_s, with nothing pending, handed over, in the session but carried
+  by no request yet, or expected to start a turn (a command's hand-over whose turn has not started; after
+  IDLE_PULL_STALE_S without one, messages in the session and unread make the next command "resume").
 - Each message's record (the dict deliver() returns, updated in place, also in DRIVER_LOG): received (deliver()),
   delivered (persisted), how ("in_turn" or "new_turn"), phase (turn_end, before_settle, idle), pull, the report's id.
 
@@ -106,6 +110,7 @@ class PiDriver:
         self.nudge_out = None                      # the command in flight (its request id), or None
         self.unread = set()                        # messages in the session that no request has carried yet
         self.resume = False                        # an aborted run left unread messages: start a turn
+        self.turn_expected = None                  # when a command's hand-over should have started a turn
         self.last_agent_start = 0.0
         self.stats = {"thread_id": None, "session_file": None, "turns": 0, "model_calls": 0, "usage": {},
                       "errors": [], "operator_messages": [], "program_events": [], "compactions": 0, "events": 0,
@@ -179,11 +184,14 @@ class PiDriver:
             if slot is not None:
                 slot["msg"] = msg
                 slot["event"].set()
+            cleared = False
             with self.lock:
                 if rid is not None and rid == self.nudge_out:
-                    self.nudge_out = None
+                    self.nudge_out, cleared = None, True
                     if not msg.get("success"):
                         self._note("nudge_failed", error=msg.get("error"))
+            if cleared:
+                self._maybe_nudge()                # what came while it was out need not wait for the next tick
             return
         if t == "extension_ui_request":
             method = msg.get("method")
@@ -199,6 +207,9 @@ class PiDriver:
                     rec["carries_new"] = sorted(self.unread)
                     self.unread.clear()
                     self.resume = False
+                if isinstance(rec.get("prune"), dict):             # pi_context.js moved the images' cutoff
+                    self.stats["prunes"].append({"wall": round(wall, 3), "request": rec.get("seq"), **rec["prune"]})
+                    self._note("prune", request=rec.get("seq"), **rec["prune"])
                 return self._note("request", **rec, seen=round(wall, 3))
             if method in ("select", "confirm", "input", "editor"):         # nobody answers questions here
                 return self._send({"type": "extension_ui_response", "id": msg.get("id"), "cancelled": True})
@@ -207,6 +218,7 @@ class PiDriver:
             with self.lock:
                 self.state, self.runs = "running", self.runs + 1
                 self.turn_id, self.idle_since, self.last_agent_start = f"run-{self.runs}", None, wall
+                self.turn_expected = None
             return self._note("agent_start", run=self.runs)
         if t == "agent_end":
             with self.lock:
@@ -265,6 +277,8 @@ class PiDriver:
             reports, self.pending = self.pending, []
             if reports:
                 self.handed[pid] = {"phase": phase, "wall": wall, "reports": reports}
+                if phase == "idle":                # its last message starts a turn: not idle any more
+                    self.turn_expected, self.idle_since = wall, None
             for r in reports:
                 r["rec"].update(handed=round(wall, 3), phase=phase, pull=pid)
             value = json.dumps({"reports": [{"id": r["id"], "source": r["source"], "text": r["text"],
@@ -373,12 +387,17 @@ class PiDriver:
             if self.state == "idle":
                 self._give_back(lambda h: h["phase"] == "idle" and now - h["wall"] > IDLE_PULL_STALE_S
                                 and self.last_agent_start < h["wall"], "idle pull: no turn started")
+                if self.turn_expected and now - self.turn_expected > IDLE_PULL_STALE_S:
+                    self._note("no_turn", expected=round(self.turn_expected, 3), unread=sorted(self.unread))
+                    self.turn_expected, self.idle_since = None, now
+                    self.resume = self.resume or bool(self.unread)   # in the session, unread: start a turn
         self._maybe_nudge()
 
     def finished(self) -> bool:
         with self.lock:
             return (self.state == "idle" and self.idle_since is not None and not self.pending and not self.handed
-                    and not self.nudge_out and not self.resume and time.time() - self.idle_since > self.linger_s)
+                    and not self.nudge_out and not self.resume and not self.unread and not self.turn_expected
+                    and time.time() - self.idle_since > self.linger_s)
 
     def maybe_prune(self) -> bool:
         """Nothing to do: pi_context.js retains images in every request, with no restart."""

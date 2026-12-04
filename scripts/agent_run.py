@@ -732,7 +732,8 @@ class ModelProxy:
         images = sum(1 for m in msgs if isinstance(m, dict) and isinstance(m.get("content"), list)
                      for c in m["content"] if isinstance(c, dict) and c.get("type") == "image_url")
         return {"req_bytes": len(body), "model": req.get("model"), "max_tokens": req.get("max_tokens"),
-                "reasoning_effort": req.get("reasoning_effort"), "stream": req.get("stream"), "messages": len(msgs),
+                "reasoning_effort": req.get("reasoning_effort"), "temperature": req.get("temperature"),
+                "stream": req.get("stream"), "messages": len(msgs),
                 "images": images, "tools": len(req.get("tools") or []),
                 "_hashes": [hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest() for m in msgs]}
 

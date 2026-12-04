@@ -56,6 +56,8 @@ class FakePi:
         self.pulls = {}                         # id -> {"event", "value"}
         self.lose_next_pull = False
         self.abort_after_hand_over = False      # an abort right after a turn_end hand-over, before the next request
+        self.hold_agent_start = None            # an Event: a command's turn starts only once it is set (all its
+                                                # messages persisted and the command answered before agent_start)
         self.resumes = 0
         self.log = []                           # (wall, what) of the fake's actions
         self.commands = []
@@ -108,8 +110,8 @@ class FakePi:
                 return self._emit({"id": rid, "type": "response", "command": "prompt", "success": True,
                                    "data": {"disposition": "handled"}})
             w = threading.Thread(target=self._command, args=(rid, text[len(COMMAND):].strip()), daemon=True)
+            w.start()                           # (started before it is listed: join_workers may run meanwhile)
             self.workers.append(w)
-            w.start()
             return
         if self.busy:
             return self._emit({"id": rid, "type": "response", "command": "prompt", "success": False,
@@ -164,17 +166,27 @@ class FakePi:
             for r in reports[:-1]:
                 self._message({"role": "custom", "text": r["text"], "id": r["id"]})
             start = bool(reports) or args == "resume"
+            held = self.hold_agent_start is not None and start
             if start:
                 self.busy = True
-                self._emit({"type": "agent_start"})
-                if reports:
-                    last = reports[-1]
-                    self._message({"role": "custom", "text": last["text"], "id": last["id"]})
+                if held:                        # the turn's start comes late: everything else first
+                    if reports:
+                        self._message({"role": "custom", "text": reports[-1]["text"], "id": reports[-1]["id"]})
+                    self._emit({"id": rid, "type": "response", "command": "prompt", "success": True,
+                                "data": {"disposition": "handled"}})
+                    self.hold_agent_start.wait(30)
+                    self._emit({"type": "agent_start"})
                 else:
+                    self._emit({"type": "agent_start"})
+                    if reports:
+                        last = reports[-1]
+                        self._message({"role": "custom", "text": last["text"], "id": last["id"]})
+                if not reports:
                     self.resumes += 1
                     self._message({"role": "custom", "text": "[harness] resume"})
-            self._emit({"id": rid, "type": "response", "command": "prompt", "success": True,
-                        "data": {"disposition": "handled"}})
+            if not held:
+                self._emit({"id": rid, "type": "response", "command": "prompt", "success": True,
+                            "data": {"disposition": "handled"}})
         if start and self.auto:
             while self.call(tool=False):
                 pass

@@ -52,8 +52,9 @@ the Codex driver, pruning, the prompt's sections, the recordings, the profile):
 place, in the same one-layer sandbox, in RPC mode (`pi --mode rpc`), driven by scripts/agent/pi_driver.py (steering,
 as with Codex: the operator's inbox, program, operator and action messages, delivered at Pi's own boundaries; module
 docstring there). Pi has its own read, bash, edit and write tools, AGENTS.md as its context file, auto-compaction
-off, and the extensions PI_EXTENSIONS (scripts/agent/): pi_reports.js (the driver's messages), pi_context.js (the
-newest 4 images and 1 monitor image in each request; temperature), pi_guard.js (write and edit only under /workspace
+off, and the extensions PI_EXTENSIONS (scripts/agent/): pi_reports.js (the driver's messages), pi_context.js (after
+--prune-images new images, all but the newest --prune-keep images and 1 monitor image become notes, as Codex's
+driver prunes; temperature), pi_guard.js (write and edit only under /workspace
 and /tmp), pi_timeout.js (a bash call without a timeout gets 600 s), pi_length.js (a reply cut off at max_tokens gets
 one more request). Its commands run as Codex's do here, in the outer sandbox. The model is reached only through
 agent_run.py's ModelProxy: the sandbox's 127.0.0.1:3128 is bridged (sandbox_init.py) to a unix socket served here,
@@ -134,17 +135,17 @@ PI_PROFILE = {"profile": "b200_dsk1017_low_16k", "model": "deepseek-ai/DeepSeek-
               "reasoning_effort": "low", "temperature": 0.0, "max_tokens": 16384, "context_window": 1048576,
               "stream": True, "system_role": "system", "api": "openai-completions"}
 PI_EXTENSIONS = ["pi_reports.js", "pi_context.js", "pi_guard.js", "pi_timeout.js", "pi_length.js"]
-PI_KEEP_IMAGES, PI_KEEP_MONITOR_IMAGES = 4, 1
+PI_KEEP_MONITOR_IMAGES = 1                               # with --prune-keep's newest images (pi_context.js)
 # AGENTS.md for Pi: Codex's, changed only where it names Codex or its tools (the exec cell and view_image, the image
 # detail, the moves to a fresh thread, yield_time_ms): Pi's bash returns when its command ends, a [views] path is
-# opened with read, and older images become notes in every request (pi_context.js)
+# opened with read, and after many images the older ones become notes (pi_context.js, in batches as Codex's driver)
 PI_AGENTS_MD = [
     ("A smaller image costs less (`viz.show_cameras(name, r, width=640)`). Attach images\n"
      "  at the default detail: this Codex drops an image sent with detail \"low\" (the model gets a note instead). The\n"
      "  harness moves the conversation to a fresh thread after many images: older images become notes naming their\n"
      "  files, which you can view again.\n",
-     "A smaller image costs less (`viz.show_cameras(name, r, width=640)`). Only the\n"
-     "  newest images stay in the conversation: older ones become notes naming their files, which you can open again.\n"),
+     "A smaller image costs less (`viz.show_cameras(name, r, width=640)`). After many\n"
+     "  images, the older ones in the conversation become notes naming their files, which you can open again.\n"),
     ("- **A command's images can come back in the step that ran it.** A program that showed images prints\n"
      "  `[views] [\"/path/a.png\", ...]` (one JSON list) as it exits, so the same exec cell can attach them, e.g.\n"
      "  `const o = (await tools.exec_command({cmd, yield_time_ms: 20000})).output; text(o);`\n"
@@ -674,12 +675,13 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
-                 pi: bool = False) -> list:
+                 pi: bool = False, prune: tuple = (20, 4)) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
     command shell and its extensions: Pi's own bash runs commands here, as Codex does in one layer, and the
-    extensions are PI_EXTENSIONS, with their settings in the environment."""
+    extensions are PI_EXTENSIONS, with their settings in the environment (prune: --prune-images and --prune-keep,
+    for pi_context.js)."""
     if pi:
         saved = ar.PI_MODULES
         ar.PI_MODULES = PI_MODULES
@@ -699,9 +701,9 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         binds = [x for n in PI_EXTENSIONS for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         if standin:
             binds += ["--ro-bind", os.path.join(ar.HERE, "standin_pi.sh"), f"{ar.HARNESS}/standin_pi.sh"]
-        env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_KEEP_IMAGES": str(PI_KEEP_IMAGES),
-               "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES), "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp",
-               "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
+        env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_PRUNE_AFTER": str(prune[0]),
+               "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
+               "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
         a = a[:i] + binds + a[i:i + 1] + [x for k_, v in env.items() for x in ("--setenv", k_, v)] + a[i + 1:]
         standin = False                                  # its own probe, bound above
     else:
@@ -835,11 +837,15 @@ def delivery_summary(messages: list, actions: list) -> dict:
     """--agent pi: how the driver's messages reached the session (pi_driver.py's records): counts by how, the
     undelivered ones, and for action reports (written by the kernel) received - written (the harness picking it up)
     and delivered - written (in the session, so in every later request), median and max, per how."""
+    import statistics
+
     def stats(xs):
         xs = sorted(x for x in xs if x is not None)
-        return {"n": len(xs), "median_s": round(xs[len(xs) // 2], 3) if xs else None,
-                "p90_s": round(xs[int(0.9 * (len(xs) - 1))], 3) if xs else None, "max_s": round(xs[-1], 3) if xs else None}
-    allrec = messages + [r for r in actions if isinstance(r, dict) and "report" in r]
+        return {"n": len(xs), "median_s": round(statistics.median(xs), 3) if xs else None,
+                "p90_s": round(xs[min(len(xs) - 1, int(round(0.9 * (len(xs) - 1))))], 3) if xs else None,
+                "max_s": round(xs[-1], 3) if xs else None}
+    allrec = list({r["report"]: r for r in messages + [r for r in actions if isinstance(r, dict) and "report" in r]
+                   }.values())                       # an action's record is also among the driver's messages
     out = {"messages": len(allrec), "by_how": {}, "undelivered": [r.get("report") for r in allrec if not r.get("delivered")]}
     for r in allrec:
         out["by_how"][str(r.get("how"))] = out["by_how"].get(str(r.get("how")), 0) + 1
@@ -1289,8 +1295,10 @@ def main():
                          "reasons, for the monitor's thinking text)")
     ap.add_argument("--prune-images", type=int, default=20, metavar="N",
                     help="after N new images, at a quiet moment, carry on in a new thread without the older images "
-                         "(scripts/agent/codex_driver.py; 0: never)")
-    ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps")
+                         "(scripts/agent/codex_driver.py; --agent pi: the older images become notes in every later "
+                         "request, scripts/agent/pi_context.js; 0: never)")
+    ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
+                    "always, the newest monitor* image)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1449,7 +1457,8 @@ def main():
                        "prompt": a.prompt, "settings": pi_settings(a.pi_retries), "models": pi_models("<token>"),
                        "steering": {"inbox": "steer/inbox.jsonl", "linger_s": a.linger_s,
                                     "driver": "scripts/agent/pi_driver.py"} if steer else None,
-                       "images": {"keep": PI_KEEP_IMAGES, "keep_monitor": PI_KEEP_MONITOR_IMAGES},
+                       "images": {"prune_after": a.prune_images, "keep": a.prune_keep,
+                                  "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"},
                        "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False}} if pi else
                {"codex": {"version": ar.codex_version(), "model": llm["model"], "reasoning_effort": llm["effort"],
                           "service_tier": tier or "default", "login": os.path.dirname(ar.CODEX_AUTH),
@@ -1520,7 +1529,8 @@ def main():
             os.makedirs(os.path.join(ws, ".robot", "events"), exist_ok=True)
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
                             a.agent in ("standin", "pi-standin"), cams_dir,
-                            events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi)
+                            events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
+                            prune=(a.prune_images, a.prune_keep))
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the sim's station has no front camera
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]

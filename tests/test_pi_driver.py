@@ -41,7 +41,8 @@ class Harness:
         while time.time() - t0 < timeout:
             self.pi.join_workers(0.05)
             if self.drv.state == "idle" and not self.drv.pending and not self.drv.handed and not self.pi.busy \
-                    and not self.drv.nudge_out and all(not w.is_alive() for w in self.pi.workers):
+                    and not self.drv.nudge_out and not self.drv.unread and not self.drv.turn_expected \
+                    and all(not w.is_alive() for w in self.pi.workers):
                 return
             time.sleep(0.02)
         raise AssertionError(f"not idle: state {self.drv.state}, pending {len(self.drv.pending)}, "
@@ -215,6 +216,30 @@ def test_messages_at_every_moment_of_several_runs(h):
     h.wait_idle()
     assert [r["how"] for r in recs] == ["in_turn", "in_turn", "new_turn", "in_turn", "in_turn", "new_turn"]
     h.check(recs)
+
+
+def test_finished_waits_for_the_turn_an_idle_hand_over_starts(h):
+    """The window after an idle hand-over: the message is in the session and the command answered, but the turn's
+    agent_start has not come yet. The episode must not end there, however long it takes."""
+    h.pi.run([(False, None)])
+    h.wait_idle()
+    time.sleep(0.3)
+    assert h.drv.finished()                       # linger_s 0.2 has passed: idle, nothing pending
+    gate = threading.Event()
+    h.pi.hold_agent_start = gate
+    rec = h.deliver("[action w] done")
+    t0 = time.time()
+    while not (rec["delivered"] and h.drv.nudge_out is None and h.pi.busy):
+        assert time.time() - t0 < 5
+        time.sleep(0.01)
+    assert h.drv.state == "idle" and not h.drv.pending and not h.drv.handed    # the window
+    time.sleep(0.5)                               # longer than linger_s
+    assert not h.drv.finished()
+    h.pi.hold_agent_start = None
+    gate.set()
+    h.wait_idle()
+    assert rec["how"] == "new_turn"
+    h.check([rec])
 
 
 def test_finished_waits_for_pending_messages(h):

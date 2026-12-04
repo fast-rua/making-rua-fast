@@ -164,7 +164,9 @@ def test_abort_with_reports_pending(episode):
 
 
 def test_images_newest_four_and_one_monitor_kept(episode, tmp_path):
-    e = episode([{"tool": "bash", "args": {"command": "sleep 0.3"}}] * 3 + [{"text": "seen"}])
+    """Seven images handed over at once, past a cutoff of 5: the newest 4 and the newest monitor image stay."""
+    e = episode([{"tool": "bash", "args": {"command": "sleep 0.3"}}] * 3 + [{"text": "seen"}],
+                env={"ORA_PI_PRUNE_AFTER": "5", "ORA_PI_KEEP_IMAGES": "4"})
     views = tmp_path / "ws" / "views"
     views.mkdir(parents=True)
     paths = []
@@ -189,21 +191,34 @@ def test_images_newest_four_and_one_monitor_kept(episode, tmp_path):
     assert recs_seen[-1]["images_kept"] == 5 and recs_seen[-1]["images_removed"] == 2
 
 
-def test_read_tool_images_are_retained_by_their_path(episode, tmp_path):
+def test_images_are_pruned_in_batches_and_requests_keep_their_prefix(episode, tmp_path):
+    """One image per model call (read), a cutoff every 5 new images, keeping 4 (and 1 monitor): images are replaced
+    only when the cutoff moves, so every other request repeats the previous request's messages and adds to them."""
     views = tmp_path / "ws" / "views"
     views.mkdir(parents=True)
-    names = [f"v{k}.png" for k in range(6)]
+    names = [f"monitor-{k}.png" if k in (2, 7) else f"v{k}.png" for k in range(12)]
     for k, n in enumerate(names):
-        write_png(str(views / n), np.full((8, 8, 3), 30 * k, np.uint8))
-    e = episode([{"tool": "read", "args": {"path": f"views/{n}"}} for n in names] + [{"text": "ok"}])
+        write_png(str(views / n), np.full((8, 8, 3), 20 * k, np.uint8))
+    e = episode([{"tool": "read", "args": {"path": f"views/{n}"}} for n in names] + [{"text": "ok"}],
+                env={"ORA_PI_PRUNE_AFTER": "5", "ORA_PI_KEEP_IMAGES": "4"})
     e.wait_finished()
-    last = e.llm.requests[-1]["messages"]
-    images = [c for m in last if isinstance(m.get("content"), list) for c in m["content"]
-              if c.get("type") == "image_url"]
-    text = json.dumps(last)
-    assert len(images) == 4
-    assert "[image removed from the history: views/v0.png]" in text
-    assert "[image removed from the history: views/v1.png]" in text
+    reqs = [r["messages"] for r in e.llm.requests]
+    assert len(reqs) == 13
+
+    def images(msgs):
+        return sum(1 for m in msgs if isinstance(m.get("content"), list) for c in m["content"]
+                   if c.get("type") == "image_url")
+    # request k carries k images read; the cutoff moves at 5 and at 10 images
+    assert [images(r) for r in reqs] == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 5, 6, 7]
+    breaks = [k for k in range(1, len(reqs)) if reqs[k][:len(reqs[k - 1])] != reqs[k - 1]]
+    assert breaks == [10], breaks                 # 5 images: newest 4 + monitor-2 kept, nothing replaced yet
+    last = json.dumps(reqs[-1])
+    for n in ("v0", "v1", "monitor-2", "v3", "v4"):
+        assert f"[image removed from the history: views/{n}.png]" in last, n
+    assert last.count("[image removed from the history") == 5
+    prunes = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "prune"' in l]
+    assert [(p["images"], p["removed"]) for p in prunes] == [(5, 0), (10, 5)]
+    assert len(e.drv.stats["prunes"]) == 2
 
 
 def test_write_outside_the_workspace_is_blocked(episode, tmp_path):
