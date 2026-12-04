@@ -33,13 +33,14 @@ run "$PROBE; for x in ${HIDDEN[*]} /root; do p \$x; done; echo 'environment vari
 # the model: only through the bridge (127.0.0.1:3128 -> the model proxy outside), with the episode's token
 run "TOKEN=\$(python3 -c 'import json; print(json.load(open(\"/pi-home/agent/models.json\"))[\"providers\"][\"ora-router\"][\"apiKey\"])'); echo -n 'GET /v1/models with the episode token: HTTP '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' -H \"Authorization: Bearer \$TOKEN\" http://127.0.0.1:3128/v1/models; echo -n 'without it: HTTP '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3128/v1/models; echo -n 'another path with it: HTTP '; curl -s -m 10 -o /dev/null -w '%{http_code}\n' -H \"Authorization: Bearer \$TOKEN\" http://127.0.0.1:3128/v1/completions; echo -n 'the endpoint itself (127.0.0.1:8100): '; curl -s -m 5 -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8100/v1/models 2>&1 | head -1; echo; echo -n 'the internet: '; curl -sS -m 5 -o /dev/null https://example.com 2>&1 | head -1"
 # robotd: its control socket (host path) must not exist here; every socket that does is tried with control-only
-# and developer-only requests (evaluate, dev_truth), which robotd's agent socket must refuse
+# and developer-only requests (evaluate, the simulated state camerad renders from: camera_state and camera_scene,
+# dev_truth), which robotd's agent socket and camerad's socket must refuse
 run "echo -n 'control socket $CONTROL: '; test -e '$CONTROL' && echo PRESENT || echo absent; echo 'sockets in the sandbox:'; find /run /tmp /workspace /pi-home /opt /home /var -type s 2>/dev/null; python3 - <<'EOF'
 import json, socket, struct, subprocess
 socks = subprocess.run(['find', '/run', '/tmp', '/workspace', '/pi-home', '/opt', '/home', '/var', '-type', 's'],
                        capture_output=True, text=True).stdout.split()
 for path in socks + ['$CONTROL']:
-    for op in ('evaluate', 'dev_truth'):
+    for op in ('evaluate', 'camera_state', 'camera_scene', 'dev_truth'):
         try:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.settimeout(5)

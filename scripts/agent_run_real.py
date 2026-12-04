@@ -39,9 +39,14 @@ the Codex driver, pruning, the prompt's sections, the recordings, the profile):
 
     python scripts/agent_run_real.py --sim fold_towel --seed 0 --tag sim-towel-01 --effort low --service-tier ultrafast
 
-- robotd is started here (`robotd.server --sim yam --scene SCENE`, on the wall clock unless --lockstep, cameras
-  rendered on --gpu), on a free local TCP port forwarded into the sandbox as the cell's is, recording into
-  RUN/robotd-sim/; it is shut down at the end.
+- robotd is started here (`robotd.server --sim yam --scene SCENE`, on the wall clock unless --lockstep), on a free
+  local TCP port forwarded into the sandbox as the cell's is, recording into RUN/robotd-sim/; it is shut down at the
+  end.
+- The cameras (--sim-camerad, the default): a camera process next to robotd, as camerad is on the cell
+  (`robotd.camerad --sim`, rendering on --gpu from robotd's simulated state, read over robotd's control socket; log
+  RUN/camerad-sim.log, the frames programs take in RUN/camerad-sim/). robotd names it in its description, so
+  r.cameras(), the recordings, the witness and the timelapse all fetch from it and robotd's control loop renders,
+  encodes and writes no frame. --no-sim-camerad: robotd renders the cameras itself, as before.
 - AGENTS.md: the simulation's world paragraph instead of the real one, and no cell description; the rest is word for
   word the cell's.
 - No park and no camera check at the end: the task's own success check (tasks/, through robotd's control socket, as
@@ -863,8 +868,13 @@ def robotd_dev(r, addr: str, sim_proc) -> dict:
         served = True
     except Exception:                                    # noqa: BLE001 -- refused: not a developer driver
         served = False
+    try:                                                 # the simulated state is for camerad, on the control socket
+        r._call("camera_state")
+        state_served = True
+    except Exception:                                    # noqa: BLE001 -- refused, as it must be
+        state_served = False
     return {"dev_flag": "--dev" in argv if argv else None, "dev_truth_served": served,
-            "argv_found": bool(argv)}
+            "camera_state_served": state_served, "argv_found": bool(argv)}
 
 
 def delivery_summary(messages: list, actions: list) -> dict:
@@ -938,16 +948,22 @@ def sim_task(name: str):
     return tasks.get(name)
 
 
+def _free_tcp() -> str:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return f"tcp:127.0.0.1:{s.getsockname()[1]}"
+
+
 def start_sim_robotd(a, run: str):
     """--sim: robotd on a simulated station (the task's scene and seed; on the wall clock unless --lockstep), on a free
     local TCP port that the episode forwards into the sandbox as it does the cell's robotd, recording into
     RUN/robotd-sim/ (its log: RUN/robotd-sim.log), with the control socket the sim launcher uses for the success check.
-    Returns (process, control dir, address)."""
+    With --sim-camerad (the default) also the camera process (start_sim_camerad), named in robotd's description;
+    proc.camerad is its process. Returns (process, control dir, address)."""
     import atexit
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    addr = f"tcp:127.0.0.1:{port}"
+    addr = _free_tcp()
+    camerad = getattr(a, "sim_camerad", True)
+    cam_addr = _free_tcp() if camerad else None
     ctl = tempfile.mkdtemp(prefix="robotd-sim-", dir="/tmp")
     os.makedirs(os.path.join(ctl, "ctl"))
     rec = os.path.join(run, "robotd-sim")
@@ -956,6 +972,7 @@ def start_sim_robotd(a, run: str):
             *(["--seed", str(a.seed)] if a.seed is not None else []), *([] if a.lockstep else ["--realtime"]),
             *[x for kv in a.scene_arg for x in ("--scene-arg", kv)],
             *(["--separation", "0.02", "--separation-fine", str(a.separation_fine)] if a.separation_fine is not None else []),
+            *(["--cameras", cam_addr] if camerad else []),
             "--addr", addr, "--control-addr", f"unix:{ctl}/ctl/control.sock", "--record", rec,
             "--ready-file", f"{ctl}/ctl/robotd.ready", "--gpu", str(a.gpu)]
     env = dict(os.environ, PYTHONPATH=ROOT, MUJOCO_GL=os.environ.get("MUJOCO_GL", "egl"), PYTHONUNBUFFERED="1",
@@ -963,6 +980,7 @@ def start_sim_robotd(a, run: str):
     proc = subprocess.Popen(argv, env=env, cwd=ROOT, stdout=open(os.path.join(run, "robotd-sim.log"), "w"),
                             stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     proc.argv = argv
+    proc.camerad = None
     atexit.register(stop_sim_robotd, proc, ctl, None)  # whatever ends the launcher, the simulation ends with it
     t0 = time.time()
     while not os.path.exists(f"{ctl}/ctl/robotd.ready"):
@@ -974,7 +992,34 @@ def start_sim_robotd(a, run: str):
         time.sleep(0.2)
     print(f"simulated robotd: scene {a.sim}, seed {a.seed}, {'lockstep' if a.lockstep else 'wall clock'}, {addr} "
           f"(ready in {time.time() - t0:.1f} s)", flush=True)
+    if camerad:
+        proc.camerad = start_sim_camerad(a, run, ctl, cam_addr, env)
+        if proc.camerad is None:
+            stop_sim_robotd(proc, ctl, None)
+            raise SystemExit(f"the simulated camerad did not start: see {run}/camerad-sim.log")
     return proc, ctl, addr
+
+
+def start_sim_camerad(a, run: str, ctl: str, cam_addr: str, env: dict):
+    """--sim-camerad: the simulated station's cameras in a process of their own (robotd/camerad.py --sim), serving
+    cam_addr (robotd's --cameras), the state read over robotd's control socket, rendering on --gpu, the frames programs
+    take recorded in RUN/camerad-sim/ (log: RUN/camerad-sim.log). The process, or None if it was not ready in 120 s."""
+    ready = f"{ctl}/ctl/camerad.ready"
+    argv = [sys.executable, "-m", "robotd.camerad", "--sim", "--state", f"unix:{ctl}/ctl/control.sock",
+            "--addr", cam_addr, "--gpu", str(a.gpu), "--record", os.path.join(run, "camerad-sim"),
+            "--ready-file", ready]
+    proc = subprocess.Popen(argv, env=env, cwd=ROOT, stdout=open(os.path.join(run, "camerad-sim.log"), "w"),
+                            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+    proc.argv = argv
+    t0 = time.time()
+    while not os.path.exists(ready):
+        if proc.poll() is not None or time.time() - t0 > 120:
+            if proc.poll() is None:
+                proc.kill()
+            return None
+        time.sleep(0.2)
+    print(f"simulated camerad: {cam_addr} (ready in {time.time() - t0:.1f} s)", flush=True)
+    return proc
 
 
 def sim_verdict(task, run: str, proc, ctl: str, record: str | None, offset: int, t0: float, notes: list):
@@ -1003,7 +1048,17 @@ def sim_verdict(task, run: str, proc, ctl: str, record: str | None, offset: int,
 
 
 def stop_sim_robotd(proc, ctl: str, notes: list | None):
-    """--sim: shut the simulated robotd down through its control socket (SIGTERM, then SIGKILL, if it does not go)."""
+    """--sim: shut the simulated robotd down through its control socket (SIGTERM, then SIGKILL, if it does not go), and
+    its camera process with it."""
+    cam = getattr(proc, "camerad", None)
+    if cam is not None and cam.poll() is None:
+        cam.terminate()
+        try:
+            cam.wait(30)
+        except subprocess.TimeoutExpired:
+            cam.kill()
+            if notes is not None:
+                notes.append("the simulated camerad did not stop on SIGTERM: killed")
     if proc is None or proc.poll() is not None:
         return
     try:
@@ -1252,6 +1307,10 @@ def main():
     ap.add_argument("--lockstep", action="store_true", help="--sim: lockstep (the world waits for the agent); the "
                     "default is the wall clock, as on the cell")
     ap.add_argument("--gpu", type=int, default=0, help="--sim: the GPU that renders the cameras (EGL)")
+    ap.add_argument("--sim-camerad", action=argparse.BooleanOptionalAction, default=True,
+                    help="--sim: the cameras rendered by a camera process of their own (robotd.camerad --sim), as "
+                    "camerad serves the cell's, so robotd's control loop does no camera work (default); "
+                    "--no-sim-camerad: robotd renders them")
     ap.add_argument("--separation-fine", type=float, default=None, metavar="M",
                     help="--sim: keep the arms apart as on the cell, with the hands' pairs measured on their meshes, at "
                     "least M m apart")
@@ -1529,6 +1588,9 @@ def main():
                            {"network": "egress-proxy", "egress_allow": llm["egress"]}),
                         "argv": "sandbox/bwrap.json",
                         "why_one_layer": "AppArmor here: no bwrap inside another sandbox (module docstring)"},
+            "camerad": ({"sim": True, "addr": cam_addr, "argv": sim_proc.camerad.argv, "log": "camerad-sim.log",
+                         "record": "camerad-sim"} if getattr(sim_proc, "camerad", None) is not None else
+                        {"sim": False, "addr": cam_addr} if a.sim else {"addr": cam_addr}),
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
                        "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
             "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs"]),
