@@ -18,7 +18,15 @@ latched until release), release, park, health and events (the driver's event log
 --control-addr opens a second socket for the process that runs an episode (scripts/agent_run.py), placed where the
 agent cannot reach it: evaluate (the task's success check, returned to that caller only; settle_s first lets the world
 run that long with the arms holding), description, status and shutdown. With it, a shutdown on the agents' socket is
-refused.
+refused. In simulation it also serves the simulated camera process (robotd/camerad.py --sim): camera_scene (the task,
+seed and scene arguments, the clock and the scene's render fingerprint) and camera_state (the robot clock and the
+whole configuration, object poses included: privileged, so never on the agents' socket).
+
+--cameras ADDR: the cameras are served by camerad at ADDR, which robotd names in its description (camera_addr), so
+robot.Robot.cameras() fetches from there and no frame passes through this process. On the real cell camerad grabs the
+RealSense cameras; in simulation (`--sim yam --cameras ADDR --control-addr CTL`) camerad renders the station from
+camera_state with a model and an EGL context of its own, and robotd renders nothing. Rendering, encoding and writing
+frames in robotd's process made its 250 Hz control loop late (the interpreter lock it shares with them; docs/HOST-YAM.md).
 
     python -m robotd.server --sim yam --scene pick_cube --realtime     # simulation on the wall clock, like a real robot
     python -m robotd.server --real yam --monitor                       # the real robot with its motors off: watch only
@@ -199,6 +207,7 @@ class Driver:
         self.backend = backend
         self.dev = dev                                  # developer ops (free-viewpoint render): never for agents
         self.desc = desc
+        self.task = task                                # simulation: {name, seed, args}, as the scene was built
         self.c = Controller(backend, desc)
         self.lockstep = backend.lockstep
         self.passive = bool(getattr(backend, "passive", False))     # monitor mode: the motors are off
@@ -381,7 +390,7 @@ class Driver:
                     client.name = name
                     self.clients[client.id] = name
                 if not self.lockstep and self.thread is None and not (name or "").startswith("dashboard"):
-                    if hasattr(self.backend, "warm_up"):
+                    if hasattr(self.backend, "warm_up") and not self.desc.get("camera_addr"):   # camerad renders
                         self.backend.warm_up()
                     self._start_clock()
                 return {"description": self.desc, "lockstep": self.lockstep, "backend": self.backend.name,
@@ -662,6 +671,8 @@ def _serve_control(driver: Driver, conn, done: threading.Event):
                                   "settle_s": settle, "finished": driver.finished}
                 elif op == "description":
                     result = driver.desc
+                elif op in ("camera_scene", "camera_state"):     # the simulated camera process (camerad --sim)
+                    result = _camera_op(driver, op)
                 elif op == "status":
                     result = {"t": driver.c.t, "finished": driver.finished, "clients": sorted(driver.clients.values())}
                 elif op == "shutdown":
@@ -683,6 +694,34 @@ def _serve_control(driver: Driver, conn, done: threading.Event):
     finally:
         with contextlib.suppress(OSError):
             conn.close()
+
+
+def _camera_op(driver: Driver, op: str) -> dict:
+    """Control socket only: what the simulated camera process renders from. camera_scene: how the scene was built (the
+    task, seed and scene arguments), the clock, and the scene's render fingerprint, which the camera process checks
+    against its own build. camera_state: the robot clock and the whole configuration (backend.camera_state). In
+    lockstep it is read under the driver's lock: the world advances only inside a request that holds that lock, so the
+    state is the one between requests, as the agent's own request finds it (the client that asked for frames is
+    waiting for them and cannot advance the world meanwhile). On the wall clock it is read under the physics lock only
+    (one physics state, a copy of a few dozen numbers): never the driver's lock, which the control loop needs."""
+    b = driver.backend
+    if not hasattr(b, "camera_state"):
+        raise NotSupported(f"{op}: this backend ({b.name}) is not a simulation")
+    if op == "camera_scene":
+        return {"task": driver.task, "lockstep": driver.lockstep, "fingerprint": b.render_fingerprint(),
+                "camera_addr": driver.desc.get("camera_addr")}
+    if driver.lockstep:
+        with driver.lock:
+            return b.camera_state()
+    return b.camera_state()
+
+
+def sim_scene(name: str, seed=None, args=None):
+    """The scene a task builds for a seed and scene arguments (robotd --sim; camerad --sim builds the same one)."""
+    import tasks                               # outside the agent's sandbox: scenes and success checks
+    task = tasks.get(name)
+    kw = dict(args or {})
+    return task, (task.scene(**kw) if seed is None else task.scene(seed=seed, **kw))
 
 
 def _listen(addr: str) -> socket.socket:
@@ -771,9 +810,10 @@ def main():
     ap.add_argument("--monitor", action="store_true",
                     help="real robot: keep the motors off; read joints, temperatures and cameras only")
     ap.add_argument("--cameras", default=None, metavar="ADDR",
-                    help="real robot: the cameras are served by camerad at ADDR (python -m robotd.camerad); robotd "
-                         "opens none (YAM_CAMERAS is ignored) and clients fetch frames from ADDR, so camera work never "
-                         "competes with the control loop for this process's interpreter")
+                    help="the cameras are served by camerad at ADDR (python -m robotd.camerad); robotd opens or renders "
+                         "none and clients fetch frames from ADDR, so camera work never competes with the control loop "
+                         "for this process's interpreter. Real robot: YAM_CAMERAS is ignored. Simulation: needs "
+                         "--control-addr, where camerad --sim reads the simulated state (camera_state)")
     ap.add_argument("--dev", action="store_true", help="enable developer ops (a free-viewpoint render of the "
                     "simulation); never give an agent a driver started with this")
     ap.add_argument("--gpu", type=int, default=os.environ.get("ROBOT_GPU"),
@@ -786,9 +826,7 @@ def main():
     if args.sim == "yam":
         from robotd.backends.mujoco_sim import MujocoYamBackend
         import tasks                               # outside the agent's sandbox: scenes and success checks
-        task = tasks.get(args.scene)
-        kw = tasks.scene_args(args.scene_arg)
-        scene = task.scene(**kw) if args.seed is None else task.scene(seed=args.seed, **kw)
+        task, scene = sim_scene(args.scene, args.seed, tasks.scene_args(args.scene_arg))
         backend, evaluator = MujocoYamBackend(scene, realtime=args.realtime), task.evaluate
     elif args.real == "yam":
         from robotd.backends.yam_i2rt import YamI2rtBackend
@@ -835,10 +873,11 @@ def main():
         desc["max_gain_scale"] = gain_cap
         print(f"robotd: command gains at most {gain_cap:g} x the defaults", flush=True)
     if args.cameras:
-        if not args.real:
-            ap.error("--cameras is for the real robot (the simulation renders its cameras itself)")
+        if args.sim and not args.control_addr:
+            ap.error("--cameras in simulation needs --control-addr: camerad --sim reads the simulated state there")
         desc["camera_addr"] = args.cameras
-        print(f"robotd: cameras served by camerad at {args.cameras}", flush=True)
+        print(f"robotd: cameras served by camerad at {args.cameras}"
+              + (f" (rendering the simulated state from {args.control_addr})" if args.sim else ""), flush=True)
     serve(Driver(backend, desc, args.record, evaluator, dev=args.dev, task=meta), args.addr,
           args.ready_file, args.control_addr)
 

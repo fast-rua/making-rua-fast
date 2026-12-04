@@ -68,6 +68,19 @@ print('fence', r.description.get('fence'))
 for cam in ('top', 'left_wrist'):
     f = r.cameras([cam])[cam]
     print('camera', cam, f.rgb.shape, None if f.depth is None else f.depth.shape, 'pose', f.T is not None)
+from robot import rpc
+for op in ('camera_state', 'camera_scene'):        # the simulated state camerad renders from: never served here
+    try:
+        r._call(op)
+        print(op, 'ANSWERED on the robot socket')
+    except Exception as e:
+        print(op, 'refused on the robot socket:', type(e).__name__)
+    if os.environ.get('ROBOT_CAMERA_ADDR'):
+        c = rpc.connect(os.environ['ROBOT_CAMERA_ADDR'])
+        rpc.send(c, {'op': op})
+        rep = rpc.recv(c)
+        c.close()
+        print(op, 'ANSWERED on the camera socket' if rep.get('ok') else 'refused on the camera socket')
 import cv2
 f = r.cameras(['top'])['top']
 hsv = cv2.cvtColor(np.ascontiguousarray(f.rgb), cv2.COLOR_RGB2HSV)

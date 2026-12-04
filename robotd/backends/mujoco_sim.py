@@ -1,7 +1,9 @@
 """MuJoCo backend for the YAM station scene: lockstep physics, PD servos with run-time gains, gravity compensation.
 
 The privileged parts of the simulation (object poses, contacts) are never sent to the agent: they stay in this
-process, readable only by the evaluator (`object_pose`, `watch_log`) and by tests (`set_object_pose`).
+process, readable only by the evaluator (`object_pose`, `watch_log`), by tests (`set_object_pose`) and by the
+simulated camera process (`camera_state`, served on robotd's control socket only; robotd/camerad.py --sim poses its
+own copy of the scene from it and renders with `render_state`).
 
 realtime=True runs the simulation against the wall clock, as the real robot runs: the driver ticks it from its
 control thread and advance() sleeps to the next 4 ms period, so the policy's perception and thinking cost robot time.
@@ -571,6 +573,70 @@ class MujocoYamBackend(Backend):
         """Make the renderer (an EGL context, ~0.3 s) now: a real-time driver does it before its clock starts, so the
         first camera frame does not stall a running world."""
         self.cameras([next(iter(S.CAMERAS))], depth=True)
+
+    # ---------------------------------------------------------------- the camera process (robotd/camerad.py --sim)
+    def camera_state(self) -> dict:
+        """What a camera process needs to render the scene as it is now: the robot clock t and the whole configuration
+        (qpos: the arms, the fingers, every free object, cloth and rope bodies; and mocap bodies). Privileged (object
+        poses): robotd serves it on its control socket only, never on the agents'. Read under the physics lock, so it
+        is one physics state; a copy of a few dozen numbers, so it does not hold up the control loop."""
+        with self.lock:
+            d = self.data
+            return {"t": float(d.time), "qpos": d.qpos.tolist(),
+                    **({"mocap_pos": d.mocap_pos.tolist(), "mocap_quat": d.mocap_quat.tolist()} if self.model.nmocap
+                       else {})}
+
+    def set_camera_state(self, s: dict) -> None:
+        """Pose this (camera-only) model from camera_state(): the configuration, then everything a render reads
+        computed from it (bodies, geoms, cameras and lights, cloth vertices, tendons). No physics runs here."""
+        m, d = self.model, self.data
+        q = np.asarray(s["qpos"], float)
+        if q.shape != (m.nq,):
+            raise ValueError(f"a state of {q.shape} for a model with nq={m.nq}: not this scene")
+        with self.lock:
+            d.time = float(s["t"])
+            d.qpos[:] = q
+            if m.nmocap:
+                d.mocap_pos[:] = np.asarray(s["mocap_pos"], float).reshape(m.nmocap, 3)
+                d.mocap_quat[:] = np.asarray(s["mocap_quat"], float).reshape(m.nmocap, 4)
+            mujoco.mj_kinematics(m, d)
+            mujoco.mj_comPos(m, d)
+            mujoco.mj_camlight(m, d)
+            if m.nflex:
+                mujoco.mj_flex(m, d)
+            if m.ntendon:
+                mujoco.mj_tendon(m, d)
+
+    def render_state(self, state, names=None, depth: bool = True) -> dict:
+        """camerad --sim: the cameras rendered for a state robotd sent (camera_state), exactly as cameras() renders the
+        live one (the same thread, renderer and code). state may be a function that fetches it: it is then called on the
+        render thread just before the render, so the frames are as new as they can be."""
+        names = list(names or S.CAMERA_NAMES)
+        return self._on_render_thread(self._render_state, state, names, depth)
+
+    def _render_state(self, state, names, depth):
+        self.set_camera_state(state() if callable(state) else state)
+        return self._render_cameras(names, depth)
+
+    def render_fingerprint(self) -> str:
+        """A hash of what a render of this scene depends on and nothing at run time changes (counts, the geoms, bodies,
+        joints' layout, cameras, lights, materials, meshes, cloth): robotd and a camera process that built the scene
+        on its own compare it before frames are served, so a wrong seed or scene argument cannot go unnoticed."""
+        if getattr(self, "_fingerprint", None) is None:
+            import hashlib
+            m = self.model
+            h = hashlib.sha256()
+            h.update(repr((m.nq, m.nbody, m.ngeom, m.ncam, m.nlight, m.nmesh, m.nmat, m.ntex, m.nflex, m.nmocap,
+                           m.vis.global_.offwidth, m.vis.global_.offheight)).encode())
+            for k in ("geom_type", "geom_size", "geom_rgba", "geom_pos", "geom_quat", "geom_bodyid", "geom_dataid",
+                      "geom_matid", "geom_group", "body_pos", "body_quat", "body_parentid", "body_mocapid", "jnt_type",
+                      "jnt_qposadr", "jnt_bodyid", "cam_fovy", "cam_pos", "cam_quat", "cam_bodyid", "cam_mode",
+                      "light_pos", "light_dir", "mat_rgba", "mesh_vertnum", "mesh_vert", "flex_vertnum",
+                      "flex_vertbodyid", "flex_rgba", "names"):
+                h.update(k.encode())
+                h.update(np.ascontiguousarray(getattr(m, k)).tobytes())
+            self._fingerprint = h.hexdigest()[:16]
+        return self._fingerprint
 
     def render_free(self, lookat=(0.3, 0.0, 0.15), distance=1.0, azimuth=180.0, elevation=-25.0) -> dict:
         """Developer view from a free camera (the driver serves it only with --dev)."""

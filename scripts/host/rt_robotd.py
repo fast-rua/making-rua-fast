@@ -5,7 +5,7 @@
 - what else in the process could hold the interpreter (GIL) while a tick waits: every camera render on the EGL
   thread (_render_cameras: posing, colour, depth, copies), every large reply's JSON encoding (robot.rpc.dumps of over
   100 kB: the frames as base64) and every PNG the recorder writes (robotd.core.recorder: each grabbed frame, colour
-  and depth).
+  and depth); with --cameras (camerad renders), every camera_state read for camerad ("snapshot").
 
 For the ticks more than 1, 4 and 10 ms late: how much of each one's wait ([now - lateness, now]) each activity
 overlapped (they run in different threads and overlap each other), and which overlapped it most. RT_SKIP_PNG=1 (a
@@ -29,7 +29,7 @@ from robotd.core import recorder as rec
 
 OUT = os.environ["RT_TRACE"]
 TICKS: list = []                                         # (perf_counter, lateness s)
-SPANS = {"render": [], "encode": [], "png": []}          # (start, end) perf_counter
+SPANS = {"render": [], "encode": [], "png": [], "snapshot": []}   # (start, end) perf_counter
 RENDER_KIND: list = []                                   # per render: (cameras, depth)
 
 _pace0, _render0, _dumps0 = ms.MujocoYamBackend._pace, ms.MujocoYamBackend._render_cameras, rpc.dumps
@@ -68,6 +68,7 @@ ms.MujocoYamBackend._pace = _pace
 ms.MujocoYamBackend._render_cameras = _timed(
     "render", _render0, lambda a: RENDER_KIND.append((len(list(a[1] or ms.S.CAMERAS)), bool(a[2]))))
 rpc.dumps = _dumps
+ms.MujocoYamBackend.camera_state = _timed("snapshot", ms.MujocoYamBackend.camera_state)
 if os.environ.get("RT_SKIP_PNG"):
     rec.write_png = rec._write_depth = lambda *a, **k: None
 else:
