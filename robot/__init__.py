@@ -413,6 +413,8 @@ class Robot:
         if not _EXIT_HOOKED:
             _EXIT_HOOKED.append(1)
             atexit.register(_print_exit_state)
+        self._kernel_closed = False      # robot.kernel closed it as the call that opened it ended: reopened on use
+        self._closed = False             # closed by close(): stays closed
         self.sock = rpc.connect(addr)
         self._cam = None                 # the connection to camerad, when the driver's cameras are served there
         self._sent_files = {}            # path -> (mtime_ns, size) of the text last sent: an edited file goes again
@@ -422,7 +424,39 @@ class Robot:
         self.lockstep = hello["lockstep"]
         self.end_effectors = list(self.description["end_effectors"])
 
+    def _ensure_open(self):
+        """A connection robot.kernel closed at the end of the call that opened it is opened again on its next use, in
+        the call using it now (which closes it in turn as it ends, so its motions stop with that call as before);
+        one closed with close() stays closed."""
+        if self._closed:
+            raise RobotError("this robot connection was closed with close(); robot.connect() opens a new one")
+        if not self._kernel_closed:
+            return
+        self._kernel_closed = False
+        call = globals().get("_KERNEL_CALL")
+        if call is not None and getattr(call, "opened", None) is not None:
+            call.opened.append(self)
+        self.sock = rpc.connect(self.addr)
+        self._cam = None
+        _LATEST[:] = [weakref.ref(self)]
+        self._call("hello", program={"argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid()},
+                   **({"client": self.name} if self.name else {}))
+        print("[robot] reconnected: the kernel call that opened this connection had closed it as it ended",
+              flush=True)
+
+    def _kernel_close(self):
+        """robot.kernel, as a call ends: close the connection (the driver stops its motions), to be reopened on use."""
+        for s in (self.sock, self._cam):
+            try:
+                if s is not None:
+                    s.close()
+            except OSError:
+                pass
+        self._cam = None
+        self._kernel_closed = True
+
     def _call(self, op, **kw):
+        self._ensure_open()
         req = {"op": op, **kw}
         site = _call_site()
         if site:
@@ -518,6 +552,7 @@ class Robot:
         """The real cell's cameras are served by camerad (robotd/camerad.py), a process of their own, so that frames
         never pass through the driver's process; its address comes with the description ($ROBOT_CAMERA_ADDR wins,
         e.g. through a tunnel on another port)."""
+        self._ensure_open()
         try:
             if self._cam is None:
                 self._cam = rpc.connect(addr)
@@ -622,6 +657,7 @@ class Robot:
 
     def close(self):
         """Disconnect. The driver stops any motion this connection started (as when the program exits)."""
+        self._closed, self._kernel_closed = True, False
         for s in (self.sock, self._cam):
             try:
                 if s is not None:
