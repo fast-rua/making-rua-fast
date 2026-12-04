@@ -32,10 +32,7 @@ The contract (docs/SPEC.md 3.1, as corrected for Pi 1.3.0):
   aborted run settled (the abort cut off the request that was to read them) make the next command "resume", which
   starts a turn with a one-line harness note.
 - Each request's record (pi_context.js) names the messages it is the first to carry (carries_new), and a move of the
-  images' cutoff if it made one (a prune: stats["prunes"]). Under --context vnext (pi_context_vnext.js) the record's
-  `context` says what ORA's Context vNext did: an event if this request made one (an aging, or a retirement or the
-  guard: a "context_event" line too), the bytes before and after, and whether the previous request's messages are its
-  prefix; stats["context"] counts the requests, those that kept the prefix, the events and the extension's errors.
+  images' cutoff if it made one (a prune: stats["prunes"]).
 - With --attach-views, each bash call whose output named images (pi_views.js) has a record: the images attached to its
   result, their file bytes, and the paths not attached (stats["views"] sums them).
 - finished() (the episode may end): idle for linger_s, with nothing pending, handed over, in the session but carried
@@ -123,8 +120,7 @@ class PiDriver:
                       "errors": [], "operator_messages": [], "program_events": [], "compactions": 0, "events": 0,
                       "threads": [], "prunes": [], "pulls": 0, "nudges": 0, "returned": 0, "duplicates": 0,
                       "retries": 0, "requests": 0, "stop_reasons": {},
-                      "views": {"calls": 0, "images": 0, "bytes": 0, "skipped": 0, "over": 0},
-                      "context": {"requests": 0, "prefix_kept": 0, "prefix_broken": [], "events": [], "errors": 0}}
+                      "views": {"calls": 0, "images": 0, "bytes": 0, "skipped": 0, "over": 0}}
         self.on_event = None
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -184,27 +180,6 @@ class PiDriver:
             except Exception:                                           # noqa: BLE001
                 pass
 
-    def _context(self, rec: dict, wall: float):
-        """A vnext request record into stats["context"]; its event, if any, as a line of its own."""
-        ctx, c = rec["context"], self.stats["context"]
-        c["requests"] += 1
-        if ctx.get("error"):
-            c["errors"] += 1
-        prefix = ctx.get("prefix") or {}
-        if prefix.get("kept") is True:
-            c["prefix_kept"] += 1
-        elif prefix.get("kept") is False:
-            c["prefix_broken"].append({"request": rec.get("seq"), "same": prefix.get("same"),
-                                       "previous": prefix.get("previous")})
-        ev = ctx.get("event")
-        if isinstance(ev, dict):
-            row = {"request": rec.get("seq"), "boundary": ctx.get("boundary"), "event": ev.get("kind"),
-                   "aged": ev.get("aged"), "folded": ev.get("folded"), "measured_before": ev.get("measured_before"),
-                   "measured_after": ev.get("measured_after"), "bytes_before": ctx.get("bytes_before"),
-                   "bytes_after": ctx.get("bytes_after"), "prefix": prefix}
-            c["events"].append({"wall": round(wall, 3), **row})
-            self._note("context_event", **row)
-
     # ---- what Pi says
     def _dispatch(self, msg: dict, wall: float):
         t = msg.get("type")
@@ -240,8 +215,6 @@ class PiDriver:
                 if isinstance(rec.get("prune"), dict):             # pi_context.js moved the images' cutoff
                     self.stats["prunes"].append({"wall": round(wall, 3), "request": rec.get("seq"), **rec["prune"]})
                     self._note("prune", request=rec.get("seq"), **rec["prune"])
-                if isinstance(rec.get("context"), dict):           # pi_context_vnext.js: ORA's Context vNext
-                    self._context(rec, wall)
                 return self._note("request", **rec, seen=round(wall, 3))
             if method == "notify" and str(msg.get("message") or "").startswith(VIEWS_NOTE):
                 try:

@@ -64,6 +64,16 @@ def test_a_changed_byte_is_caught(run):
     assert v["exact"] < 5 and not v["rows"][-1]["exact"]
 
 
+def test_a_run_made_with_context_vnext_is_refused(run):
+    """--context vnext was removed on 2026-12-04: its runs' requests are rebuilt at the archive tag, not here."""
+    path = os.path.join(run, "meta.json")
+    meta = json.load(open(path))
+    meta["pi"]["context"] = {"setting": "vnext"}
+    json.dump(meta, open(path, "w"))
+    with pytest.raises(ValueError, match="archive/pre-ora-removal-20261204"):
+        R.verify(run)
+
+
 def test_dumped_bodies_are_used_and_put_back(run, tmp_path):
     """A run with --dump-requests: the saved body is read instead of a rebuilt one (and is the same)."""
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
