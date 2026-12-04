@@ -1,50 +1,62 @@
 # Vision manual
 
-`import vision`: three functions on a `Frame` from `r.cameras()`, run outside this sandbox by ORA's SAM3 and
-Contact-GraspNet clients (GPUs on another machine) and ORA's mask and grasp code. They return numpy and keep no state.
-Any thread may call them, `kernel.queue(fn)` actions included; calls to one model run one at a time, to different
-models at once. A frame needs `rgb` and `K`; `depth` and `T` for anything metric. Points and poses are in the world.
+`import vision`: SAM3 (masks in an image, from a description or from pixels) and Contact-GraspNet (grasps of a masked
+target) on a `Frame` from `r.cameras()`. They run outside this sandbox, on GPUs on another machine. Each call returns
+the model's answer as numpy, as the model gave it: nothing is filtered, reordered, moved to another frame or kept
+between calls. `vision/geometry.py` relates the answers to the frame and the robot, as constants and short numpy
+functions. Any thread may call, `kernel.queue(fn)` actions included; calls to one model run one at a time, to
+different models at once.
 
-## `vision.ground(frame, text, k=3)` → `[Region]`, best score first
+## `vision.ground(frame, text, k=3)` → `Regions(masks, boxes, scores)`
 
-`text`: 1–120 characters. `k`: 1–3. Both are the service's limits. Measured: 0.12 s (the model 0.05 s).
+SAM3's text grounding of `frame.rgb`: at most `k` regions, best score first.
 
-## `vision.segment(frame, points_uv, k=3)` → `[Region]`
+- `masks`: n×H×W bool. `boxes`: n×4, `[u0, v0, u1, v1]` pixels, floats as the model gives them. `scores`: n.
+- `text`: 1–120 characters. `k`: 1–3. Both are the service's limits. n can be 0; a mask can have several parts.
+- Measured: 0.07 s on a 640×480 frame (0.13 s for the first call).
 
-`points_uv`: 1–8 `[u, v]` integer pixels, each queried on its own. `k`: 1–3 masks per point (SAM3 gives at most 3).
-Each mask is cut to its point's connected component; masks of different points with IoU ≥ 0.9 are merged. Order:
-every point's best mask, then every point's second, and so on. Measured: 0.2 s for one point.
+## `vision.segment(frame, points_uv, k=3)` → `[Masks(masks, scores, error)]`, one per point
 
-## `Region`
+SAM3 prompted with each `[u, v]` pixel on its own (one positive point, nothing else).
 
-`mask` (H×W bool, the frame's pixels), `score` (comparable within one call only), `box` `[u0, v0, u1, v1]`, `points`
-(N×3: the mask's pixels with depth), `center` (`info["localization"]["center_xyz_m"]`). `info["mask_summary"]`:
-pixel count, bbox, depth statistics. `info["localization"]` (metres, from the mask's depth inliers, one view):
-`center_xyz_m` (median of the visible surface, so near the top when seen from above), `aabb_min_xyz_m`,
-`aabb_max_xyz_m`, `extent_xyz_m`, `principal_axis_world`, `support_z_m` (the surface under the object, fitted to the
-depth just outside the mask), `height_above_support_m` (the visible top over it), `mid_height_z_m` (midway between),
-`support_point_count`; the heights are null when no support is visible. Segment's regions add `point_uv`, `sources`
-(every point whose mask was merged into it) and `normalization`.
+- `points_uv`: 1–8 integer pixels inside the image. Per point, the first `k` (1–3) of SAM3's three masks, in its
+  order (not sorted by score).
+- `masks`: m×H×W bool. `scores`: m, SAM3's estimate of each mask's IoU. `error`: None, or the service's record when
+  it failed on that point (m is then 0). A mask need not contain its point and can have several parts.
+- Measured: 0.05 s for one point, 0.18 s for eight, on a 640×480 frame.
 
-## `vision.grasps(frame, mask, arm, scene=(), k=3, seed=None, hover_offset_m=0.04)` → `Grasps`, best score first
+## `vision.grasps(frame, mask, scene=None, k=32, seed=0)` → `Grasps(poses, scores, widths, contacts, info)`
 
-- `mask`: H×W bool on `frame`, at least 16 pixels with depth. `arm`: `"left"` or `"right"`. `scene`: up to 4 more
-  frames whose depth joins the model's input around the target; one with fewer than 16 points in the box below is left
-  out. `k`: 1–32 (the model's pool). `seed`: another sample (without one, the same points give the same answer).
-  `hover_offset_m`: 0.005–0.10.
-- `T`, `pre`: n×4×4 TCP poses at the contact and the pregrasp, as `r.move(T, ee=arm)` takes them: local z the
-  approach, local y the closing line. `pre[i]` is `T[i]` moved `hover_offset_m` back along its z.
-  `T @ np.diag([-1, -1, 1, 1])` is the same grasp with the jaws turned half a turn.
-- `score`, `width` (predicted opening, m), `approach` (m), `candidates` (ORA's records; quaternions on ORA's TCP frame,
-  local x the closing line), `rejected` (with reasons), `raw` (the model's answer, camera frame: gripper origins
-  103.4 mm behind the contact, z the approach, x the jaw line), `meta` (request id, latency, the scene).
-- Rejected, as physical limits: a predicted opening over 93.9 mm (the gripper's maximum), and a contact or pregrasp
-  outside the arms' box x 0–0.65, y −0.65–0.65, z −0.007–0.60 m (also the crop of the input scene). Reachability is
-  not checked.
-- Measured: 0.85 s (the model 0.38 s).
+Contact-GraspNet on points in `frame`'s camera frame.
+
+- The target: `camera_points(frame, mask)`, `mask` H×W on `frame`, at least 16 of its pixels with depth. The scene:
+  `camera_points(frame)` (every pixel of `frame` with depth), or `scene`, N×3 world points, sent in `frame`'s camera
+  frame. The service crops the scene to a cube around the target (twice the target's largest extent, 0.3–0.6 m),
+  feeds the model at most 20000 of its distinct points, and returns only grasps whose contact point is one of the
+  target's points, so the scene must contain them (the default does). `k`: 1–32, the best `k` by score. `seed`: the
+  sampling's seed; the same points and seed give the same answer.
+- `poses`: m×4×4, Contact-GraspNet's gripper frame in `frame`'s camera frame: z the approach, x the closing line, the
+  origin `GRASPNET_DEPTH_M` (0.1034 m) behind the jaws' contact line along z. `scores`: m, best first. `widths`: m, the
+  predicted opening (m). `contacts`: m×3, the point each grasp was predicted at (camera frame; the −x jaw's side).
+  `info`: the service's record of its input (`crop_points`, `unique_points`, `input_points`, `status`).
+- `vision.tcp_poses(frame, poses)` is `frame.T @ poses @ GRASPNET_TO_TCP`: world poses of the TCP as
+  `r.move(T, ee=arm)` takes them, z the approach, y the closing line, at the jaws' midpoint on the contact line.
+  `T @ np.diag([-1, -1, 1, 1])` is the same grasp with the jaws swapped.
+- Not checked: reach, collisions, which arm, this gripper's opening (0–0.094 m).
+- Measured: 0.4 s with one 640×480 camera's points (307200), 0.53 s with two cameras' (614400).
+
+## `vision/geometry.py`
+
+- `camera_points(frame, mask=None)`: N×3 camera-frame points of the mask's pixels (all pixels without one) whose
+  depth is in `DEPTH_RANGE_M` (0.02–5 m), row-major. `world_points(frame, mask=None)`: the same in the world, as
+  `frame.points(mask)`.
+- `to_world(frame, x)`, `to_camera(frame, x)`: points (N×3) or poses (4×4, N×4×4) from `frame`'s camera to the world
+  (`frame.T`) and back.
+- `tcp_poses(frame, poses)`, `GRASPNET_TO_TCP` (4×4: TCP pose = gripper pose @ it), `GRASPNET_DEPTH_M`.
 
 ## Errors
 
-`vision.VisionError`; `e.code`: `invalid_arguments`, `service_transient` (no answer), `service_request` (refused),
-`service_permanent`, `grasp_proposal_failed` (no usable target or scene), `unavailable` (no vision process),
-`timeout` (120 s; `vision.connect(timeout=...)` for another). `e.error` holds the detail.
+`vision.VisionError`; `e.code`: `service_request` (the service refused the request; `e.error["detail"]` says why),
+`service_transient` (no answer, or HTTP 5xx), `service_response` (an answer out of the service's format),
+`invalid_arguments` (refused before sending), `unavailable` (no vision process), `timeout` (120 s;
+`vision.connect(timeout=...)` for another), `proxy_error`. `e.error` holds the record.

@@ -31,30 +31,6 @@ changes to tracked files. No other task touches ORA, so robotd for any other sce
 `test_the_agent_sandbox_cannot_import_ora` checks that no path the sandbox mounts holds the checkout and that the
 venv's own Python cannot import `ora`.
 
-## An interpreter for the vision proxy
-
-`--vision` (docs/VISION.md) runs `scripts/vision_proxy.py` outside the sandbox. It imports the pinned ORA's service
-clients and leaf code (the same `load()`), and they need httpx, which the robot venv does not have and should not get
-(the sandbox mounts that venv). So the proxy runs under an interpreter of its own, named by `ORA_PYTHON`; there is no
-default, and `--vision` refuses to start without one. Do not point it at another ORA checkout's venv: that venv
-follows that checkout's lock, and its editable install of `ora` names that checkout (the proxy refuses an `ora` that is
-not the pin's, but every other package would still be that checkout's).
-
-Make a dedicated venv, outside anything the sandbox mounts, with Python 3.11 and the packages the proxy imports at the
-versions the pin's `uv.lock` holds:
-
-```bash
-uv venv --python 3.11 $ROBOT_HOME/vision-venv
-uv pip install --python $ROBOT_HOME/vision-venv/bin/python \
-    httpx==0.28.1 numpy==1.26.4 pillow==12.3.0 scipy==1.17.1 opencv-python-headless==4.11.0.86
-export ORA_PYTHON=$ROBOT_HOME/vision-venv/bin/python                 # in env.sh
-```
-
-ORA itself is not installed into it: the proxy puts the pin on `sys.path` with `load()`. Moving the pin is the time to
-compare these versions with the pin's `uv.lock` again (`grep -A1 'name = "httpx"' $ORA_PIN/uv.lock`, and so on). The
-list is what the proxy imports, measured by running it (`sys.modules` after a ground, a segment and a grasps call):
-httpx and its dependencies, numpy, pillow, scipy and OpenCV.
-
 ## What is imported
 
 Only ORA's pure modules, in robotd's process (the evaluator and the scene builder), never in the sandbox:

@@ -6,10 +6,11 @@ On stack_bowls (seed 0: the blue bowl in front of the left arm), through $VISION
 (`python -m robot.kernel`), in one kernel call:
 
 1. vision.ground(top, "blue bowl") and vision.segment(top, [the mask's centre pixel]), from the call's thread;
-2. an action, kernel.queue(fn): vision.grasps(...) with k=32 (Contact-GraspNet's whole admitted pool) from inside the
-   action's thread, r.reachable() on every candidate's pregrasp and contact pose, and r.move() to the first pregrasp
-   whose pregrasp and contact are both reachable (else the first reachable pregrasp), then the TCP's distance from it
-   after a second's settling. If no left-arm candidate is reachable, the right arm is tried the same way;
+2. an action, kernel.queue(fn): vision.grasps(top, mask) (Contact-GraspNet's whole answer, k=32) from inside the
+   action's thread, its poses as TCP poses (vision.tcp_poses) with pregrasps 40 mm back along their approach,
+   r.reachable() on every pregrasp and contact pose for the left arm, then the right, and r.move() to the first
+   pregrasp whose pregrasp and contact are both reachable (else the first reachable pregrasp), then the TCP's distance
+   from it after a second's settling;
 3. the call waits for the action and prints one line, `VISION_STANDIN {...}`: every number it measured.
 
 It prints one JSON event per step on stdout (the launcher writes them to RUN/pi/events.jsonl) and exits 0 when the
@@ -34,14 +35,15 @@ top = frames["top"]
 
 t = time.time()
 found = vision.ground(top, "blue bowl", k=1)
-out["ground"] = {"s": round(time.time() - t, 3), "n": len(found)}
-b = found[0]
-out["ground"].update(score=round(b.score, 3), pixels=int(b.mask.sum()), center=np.round(b.center, 4).tolist())
-v_px, u_px = np.argwhere(b.mask).mean(axis=0).round().astype(int)
+out["ground"] = {"s": round(time.time() - t, 3), "n": len(found.scores)}
+mask = found.masks[0]
+out["ground"].update(score=round(float(found.scores[0]), 3), pixels=int(mask.sum()),
+                     median_xyz=np.round(np.median(vision.world_points(top, mask), axis=0), 4).tolist())
+v_px, u_px = np.argwhere(mask).mean(axis=0).round().astype(int)
 t = time.time()
-parts = vision.segment(top, [(int(u_px), int(v_px))], k=1)
-out["segment"] = {"s": round(time.time() - t, 3), "n": len(parts), "point": [int(u_px), int(v_px)],
-                  "iou_with_ground": round(float((parts[0].mask & b.mask).sum() / (parts[0].mask | b.mask).sum()), 3)}
+(point,) = vision.segment(top, [(int(u_px), int(v_px))], k=1)
+out["segment"] = {"s": round(time.time() - t, 3), "n": len(point.scores), "point": [int(u_px), int(v_px)],
+                  "iou_with_ground": round(float((point.masks[0] & mask).sum() / (point.masks[0] | mask).sum()), 3)}
 
 
 def angle_deg(R1, R2):
@@ -53,38 +55,40 @@ def vision_grasp(r):
     """The action: grasps from inside the action's thread, reachability, one pregrasp moved to."""
     import threading
     out["action_thread"] = threading.current_thread().name
+    t = time.time()
+    g = vision.grasps(top, mask, k=32)
+    T = vision.tcp_poses(top, g.poses)
+    pre = T.copy()
+    pre[:, :3, 3] -= 0.04 * T[:, :3, 2]                   # 40 mm back along each approach
+    out["grasps"] = {"s": round(time.time() - t, 3), "n": len(g.scores), "scores": np.round(g.scores[:8], 3).tolist(),
+                     "widths": np.round(g.widths[:8], 4).tolist(), "input": g.info}
+    out["arms"] = []
     for arm in ("left", "right"):
-        t = time.time()
-        g = vision.grasps(top, b.mask, arm, scene=[top, frames[f"{arm}_wrist"]], k=32)
-        rec = {"arm": arm, "s": round(time.time() - t, 3), "n": len(g), "rejected": len(g.rejected),
-               "scores": np.round(g.score, 3).tolist(), "widths": np.round(g.width, 4).tolist(),
-               "service_ms": (g.meta.get("latency_ms") or {}).get("roundtrip")}
-        out.setdefault("grasps", []).append(rec)
-        if not len(g):
-            continue
-        pre = r.reachable(list(g.pre), ee=arm, free="yaw180")
-        con = r.reachable(list(g.T), ee=arm, free="yaw180")
-        rec["pregrasp_ok"] = [bool(x["ok"]) for x in pre]
-        rec["contact_ok"] = [bool(x["ok"]) for x in con]
-        both = [i for i in range(len(g)) if pre[i]["ok"] and con[i]["ok"]]
-        some = [i for i in range(len(g)) if pre[i]["ok"]]
+        rec = {"arm": arm}
+        out["arms"].append(rec)
+        if not len(T):
+            break
+        pre_ok = [bool(x["ok"]) for x in r.reachable(list(pre), ee=arm, free="yaw180")]
+        con_ok = [bool(x["ok"]) for x in r.reachable(list(T), ee=arm, free="yaw180")]
+        rec.update(pregrasp_ok=sum(pre_ok), contact_ok=sum(con_ok))
+        both = [i for i in range(len(T)) if pre_ok[i] and con_ok[i]]
+        some = [i for i in range(len(T)) if pre_ok[i]]
         if not some:
             continue
         i = (both or some)[0]
-        rec["chosen"] = {"index": i, "contact_reachable_too": bool(both), "score": round(float(g.score[i]), 3),
-                         "pregrasp_xyz": np.round(g.pre[i][:3, 3], 4).tolist(),
-                         "approach": np.round(g.pre[i][:3, 2], 3).tolist()}
+        rec["chosen"] = {"index": i, "contact_reachable_too": bool(both), "score": round(float(g.scores[i]), 3),
+                         "pregrasp_xyz": np.round(pre[i][:3, 3], 4).tolist(), "approach": np.round(pre[i][:3, 2], 3).tolist()}
         r.gripper(arm, 0.09)
         t = time.time()
-        res = r.move(g.pre[i], ee=arm, free="yaw180", duration=3.0)
-        goal = np.asarray(res.goal[arm]) if getattr(res, "goal", None) and arm in res.goal else g.pre[i]
+        res = r.move(pre[i], ee=arm, free="yaw180", duration=3.0)
+        goal = np.asarray(res.goal[arm]) if getattr(res, "goal", None) and arm in res.goal else pre[i]
         time.sleep(1.0)
         now = r.state().ee[arm].T
         rec["moved"] = {"s": round(time.time() - t, 2), "status": res.status, "reason": res.reason,
-                        "position_error_m": round(float(np.linalg.norm(now[:3, 3] - g.pre[i][:3, 3])), 4),
+                        "position_error_m": round(float(np.linalg.norm(now[:3, 3] - pre[i][:3, 3])), 4),
                         "orientation_error_deg": round(angle_deg(now[:3, :3], goal[:3, :3]), 2),
                         "approach_error_deg": round(float(np.degrees(np.arccos(np.clip(
-                            now[:3, 2] @ g.pre[i][:3, 2], -1, 1)))), 2)}
+                            now[:3, 2] @ pre[i][:3, 2], -1, 1)))), 2)}
         rec["reached"] = rec["moved"]["position_error_m"] < REACHED_M
         out["reached"] = rec["reached"]
         return
