@@ -437,7 +437,8 @@ def test_action_events_deliver_reports_with_copied_images(tmp_path, monkeypatch)
     ws = tmp_path / "workspace"
     (ws / ".robot" / "views").mkdir(parents=True)
     (ws / ".robot" / "events").mkdir()
-    (ws / ".robot" / "views" / "after-grasp.png").write_bytes(b"png1")
+    png = b"\x89PNG\r\n\x1a\n" + b"png1"                  # a PNG's signature: the host copies only PNG or JPEG files
+    (ws / ".robot" / "views" / "after-grasp.png").write_bytes(png)
     rep = {"kind": "action", "name": "grasp", "status": "done in 9.8 s", "written": 1.0,
            "text": "[action grasp] done in 9.8 s\n[state] left ...\n[view] after-grasp: "
                    f"{arr.ar.WS}/.robot/views/after-grasp.png\n",
@@ -453,7 +454,7 @@ def test_action_events_deliver_reports_with_copied_images(tmp_path, monkeypatch)
     assert text.startswith("[action grasp] done in 9.8 s") and text.endswith(
         f'[views] ["{arr.ar.WS}/.robot/views/after-grasp.png"]')
     assert images == [f"{arr.ar.WS}/.robot/events/sent/1000-0001-action-grasp-0.png"]
-    assert (ws / ".robot" / "events" / "sent" / "1000-0001-action-grasp-0.png").read_bytes() == b"png1"
+    assert (ws / ".robot" / "events" / "sent" / "1000-0001-action-grasp-0.png").read_bytes() == png
     assert (ws / ".robot" / "events" / "delivered" / "1000-0001-action-grasp.json").exists()
     e.poll()
     assert len(got) == 1 and e.log[0]["how"] == "steer"
