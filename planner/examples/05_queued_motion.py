@@ -1,90 +1,87 @@
-"""Tutorial 05: planning overlapped with motion, one way to keep the arm moving while you plan and think. kernel.queue(fn) queues an action
-behind the running one and answers at once with the Action; give it ends={arm: joints} and kernel.planned_end() says
-where the queue will leave the arm. Plan the next segment from there, queue it, end the call; each action's report
-comes to you as it ends (and when one fails or is stopped), with the reports of the actions that ended since. On 03's
-block with 03's run(), three calls: approach() queues the open jaw, the hover and the descent; grasp(), after the
-descent's report, queues the close and ends, since what comes next depends on whether the jaw stalled; lift(), after
-the close's report, reads it and queues the lift. While the arm moves, look for what comes next. The queue refuses:
-- more than kernel.QUEUE_MAX actions waiting behind the running one: it raises and nothing changes.
-- an action that ends with an error or is stopped drops everything queued behind it (what was planned on its success
-  never runs); its report says so. Plan again from the measured joints, joint_state(r, arm).
-
-fork: from ORA's ora/policy/tutorials/primitives-v1-background/05_queued_motion.py (ORA 09cb6a24f); each change is
-marked `fork:`. ORA's follow_joint_trajectory and gripper_command queue on ORA's host and answer a QueuedAction with
-planned_end; here kernel.queue does (AGENTS.md), and an action whose motion is a path declares its last row as its end.
-ORA's vision (robot.vision.ground_many) is not here: find what comes next with your own code on r.cameras(). ORA
-calls this file the way to move and its policy text requires it; here it is one way among others.
-Run 01, 02 and 03 first in the same kernel.
+"""Tutorial 05: a grasp and a lift as one action that decides in code, and the next stage queued behind it while it
+runs. grasp_and_lift is fn(r) for kernel.queue: when its turn comes it plans and retimes the free approach from where
+the arm is, goes down a straight line that stops at a touch (until=), closes the jaw and reads the close's Result at
+once: holding something (reason "stalled") the planner takes the load and the arm lifts; closed on nothing (.empty)
+it opens and backs off up, and raises, so that what was queued behind it on its success is dropped. No call waits
+for a report between those steps. While it runs, the next stage (place_on) is checked from where the queue will
+leave the arm (kernel.planned_end() as after=) and queued; its own precondition, at its top, is that the jaw holds
+something. Run 01, 02 and 03 first in the same kernel.
 """
 import numpy as np
 
 import planner
-from planner import curobo, timing
-from robot import kernel
+from planner import timing
+from robot import kernel, when
 
-DOWN, TOL_M, MAX_STEP_RAD = np.array([0.0, 0.0, -1.0]), 0.01, 0.25
-
-
-def state_at(row):                                        # the planner's state at a planned end, not the measured one
-    return curobo.JointState.from_position(np.asarray(row, float)[None], joint_names=PLANNER.joint_names)
+OPEN_M = 0.09                       # the jaw's opening before a grasp (r.description["gripper_width_range_m"])
+LIFT_M, BACK_OFF_M = 0.06, 0.08
 
 
-def free_from(r, row, pose, arm=ARM):
-    """01's free_path from row. fork: pose is a world TCP pose (01's goal() is made inside)."""
-    plan = PLANNER.plan_pose(goal(arm, [pose]), state_at(row))
-    if plan is None or not plan.success.all():
-        raise RuntimeError("no IK solved the goal" if plan is None else "no clear path from the planned end")
-    return plan.get_interpolated_plan().position
+def lifted(T, dz):
+    """T moved dz up in the world."""
+    T = np.array(T, float)
+    T[2, 3] += dz
+    return T
 
 
-def line_from(r, arm, row, pose, step_m=0.003):
-    """01's straight_path from row: the TCP there is the planner's FK, carried to the world by the arm's base."""
-    return straight_path(r, arm, pose, step_m, start=row)    # fork: 01's straight_path takes the start row
+def wall_grasp(arm, bowl, depth_m=0.015):
+    """A grasp across a bowl's wall on the side facing the arm's base: jaws down, the jaw line radial, the TCP
+    depth_m below the rim; and its hover, BACK_OFF_M above. bowl: {"centre": [x, y], "radius": m, "top": z}."""
+    base = np.asarray(PLANNER.arm_bases[arm].position[0])[:2]
+    c = np.asarray(bowl["centre"], float)
+    d = (base - c) / np.linalg.norm(base - c)
+    wall = c + (bowl["radius"] - 0.004) * d
+    grasp = from_axes([wall[0], wall[1], bowl["top"] - depth_m], [0.0, 0.0, -1.0], [d[0], d[1], 0.0])
+    return grasp, lifted(grasp, BACK_OFF_M)
 
 
-def planned_end(r, arm):
-    """fork: where the queue leaves the arm (kernel.planned_end, joint values), else the measured joints."""
-    end = kernel.planned_end().get(arm)
-    return np.asarray(end, float) if isinstance(end, (list, tuple, np.ndarray)) else joint_state(r, arm).position[0]
+def grasp_and_lift(r, arm, hover, grasp, held_size=(0.03, 0.006, 0.03), caps=timing.NORMAL):
+    """One action: free path to hover (01, 02's world), a guarded line down to grasp, the close, then lift or back
+    off as the close says. hover and grasp are world TCP poses. Returns the close's Result."""
+    rows = free_path(r, arm, hover)                       # 01: from the joints the arm has now
+    t = timing.retime({arm: rows}, caps, r=r, planner=PLANNER)
+    r.gripper(arm, OPEN_M, wait=False)                    # opens while the arm travels (other joints)
+    r.move(t.knots[arm], joints=planner.joints(r, arm), times=t.times)
+    r.move(grasp, ee=arm, line=True, speed=0.05,
+           until={"touch": (when.force(arm, "-z") > 4) | (when.deflection(arm, "z") > 0.004)})
+    close = r.gripper(arm, 0.0, force=15)
+    if close.empty or close.reason != "stalled":         # closed on nothing: open, back off, and stop the queue
+        r.gripper(arm, OPEN_M)
+        r.move(hover, ee=arm, line=True)
+        raise RuntimeError(f"closed on nothing ({close.reason}, width {close.width})")
+    hold(r, arm, held_spheres(r, held_size, arm))         # 02: every later plan carries what the jaw holds
+    r.move(lifted(r.state().ee[arm].T, LIFT_M), ee=arm, line=True, speed=0.10)
+    return close
 
 
-def approach(r, hover, grasp, support_z):
-    """Call 1; run is 03's. Each segment is planned from the end of the one before while the arm is on its way.
-    Then return: no sleep, no poll. You are called as each action ends, and once the descent is over.
-    fork: the open jaw is an action of its own; it leaves the arm where it is."""
-    jaw = kernel.queue(lambda r: r.gripper(ARM, 0.09), name="open", ends={ARM: planned_end(r, ARM).tolist()})
-    first, end = run(r, free_from(r, planned_end(r, ARM), hover), support_z=support_z)
-    second, end = run(r, line_from(r, ARM, end, grasp), caps=timing.NORMAL, slow=timing.CAREFUL,
-                      touching=True)                      # planned and queued while the first one moves
-    return [jaw, first, second]
+def place_on(r, arm, above, release):
+    """The next action: what the jaw holds carried above `above`, lowered toward `release` until it touches, let go,
+    and the arm back off up; the planner lets go of it too."""
+    if not r.state().grippers[arm].get("stalled"):        # precondition: something in the jaw
+        raise RuntimeError("the jaw holds nothing: nothing to place")
+    rows = free_path(r, arm, above)
+    t = timing.retime({arm: rows}, timing.NORMAL, r=r, planner=PLANNER)
+    r.move(t.knots[arm], joints=planner.joints(r, arm), times=t.times)
+    r.move(release, ee=arm, line=True, speed=0.04, until={"touch": when.force(arm, "-z") > 3})
+    r.gripper(arm, OPEN_M)
+    PLANNER.attachment_manager.detach()
+    PLANNER.update_locked_joints()
+    r.move(lifted(r.state().ee[arm].T, BACK_OFF_M), ee=arm, line=True)
 
 
-def ended():
-    """Every action as it is now: queued, running, done, stopped or error, its result and error.
-    fork: kernel.actions() reads them, a.stop() stops the running one, kernel.flush() drops what waits."""
-    print([(item.id, item.name, item.status(), item.error) for item in kernel.actions()])
-    return {item.id: item for item in kernel.actions()}
-
-
-def grasp(r, actions, grasp_pose):
-    """Call 2, after the descent's report: queue the close and end. Nothing is queued behind it: whether the jaw
-    stalled decides what comes next, and that is in the close's report, which comes to you as it ends."""
-    miss_m = float(np.linalg.norm(r.state().ee[ARM].T[:3, 3] - np.asarray(grasp_pose)[:3, 3]))
-    if any(a.error is not None or a.stopped for a in actions) or miss_m > TOL_M:
-        raise RuntimeError(f"the approach did not arrive: miss {miss_m:.4f} m")   # fork: ORA's robot.handoff
-    return kernel.queue(lambda r: r.gripper(ARM, 0.0, force=15), name="close")   # an Action: no result here yet
-
-
-def lift(r, close, held, hold_spheres=True):
-    """Call 3, after the close's report. A close that stalled is done, on something between the fingers; one that
-    reached its width closed on nothing. fork: the close's Result (close.result) says it: reason `stalled`, width."""
-    jaw = close.result
-    if jaw is None or jaw.reason != "stalled":
-        raise RuntimeError(f"the jaw closed on nothing: {jaw}")
-    if hold_spheres:
-        hold(r, ARM, held)                                # 02's hold: the planner carries what the jaw holds
-    here = r.state().ee[ARM].T                            # measured after the close: the queue is empty
-    park = here.copy()
-    park[:3, 3] = here[:3, 3] - 0.05 * DOWN               # a park, never the start pose
-    queued, _ = run(r, line_from(r, ARM, joint_state(r, ARM).position[0], park))
-    return queued
+def example(r, bowl, onto, arm=ARM):
+    """Queue the grasp of `bowl` and, behind it, its place on `onto` (both {"centre", "radius", "top"}), and return
+    the two Actions at once: the arms move while you plan and think, and each report comes as it ends."""
+    grasp, hover = wall_grasp(arm, bowl)
+    first = kernel.queue(lambda r: grasp_and_lift(r, arm, hover, grasp), name="grasp",
+                         ends={arm: lifted(grasp, LIFT_M)})        # where it leaves the arm, for planned_end()
+    offset = np.asarray(onto["centre"]) - np.asarray(bowl["centre"])
+    release = lifted(grasp, onto["top"] - bowl["top"] + 0.012)
+    release[:2, 3] += offset
+    above = lifted(release, BACK_OFF_M)
+    check = r.reachable([above], ee=arm, after=kernel.planned_end())[0]   # from where the queue will be
+    if not check["ok"]:
+        print({"place not reachable from the grasp's end": check["why"]})
+        return first, None
+    second = kernel.queue(lambda r: place_on(r, arm, above, release), name="place")
+    return first, second

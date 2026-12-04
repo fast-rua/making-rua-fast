@@ -4,7 +4,10 @@ kinematic model at poses on both arms; then one plan on stack_bowls seed 0, from
 bowl, in a world built from the cameras' depth by examples/02, timed by planner.timing, run with r.move(qs, times=)
 and reaching the pregrasp. Needs $ORA_PIN, $ORA_PLANNER, $CUROBO_V2_PYTHON, $CUROBO_V2_ROOT and a GPU; run it under
 the host's simulation lock (it starts a planner worker)."""
+import json
 import os
+import signal
+import subprocess
 import sys
 import threading
 import time
@@ -35,6 +38,7 @@ from robotd.server import Driver, serve  # noqa: E402
 from tasks import stack_bowls as SB  # noqa: E402
 
 EXAMPLES = os.path.join(ROOT, "planner", "examples")
+pytestmark = pytest.mark.live
 
 
 @pytest.fixture(scope="module")
@@ -178,3 +182,91 @@ def test_a_plan_to_a_pregrasp_above_a_bowl_runs_and_arrives(station):
            "occupied_voxels": int((world["scene"].voxel[0].feature_tensor < 0).sum())})
     assert np.linalg.norm(here[:3, 3] - T[:3, 3]) < 0.01
     assert _angle(here, T) < 0.05
+
+
+def test_held_spheres_are_the_held_links_and_02_puts_them_at_the_tcp(station):
+    """Which frame curobo_client's attachment_manager.update takes: a sphere at the origin lands where the planner's
+    held link is, not at its tool frame. ORA's tutorial (primitives-v1/02_curobo_world.py held_spheres) gives the
+    spheres in the tool frame; on the YAM the held link (`attached_object`) is fixed to `left_gripper`, 14.5 cm behind
+    the TCP, so ORA's spheres would hang there. 02 here carries them from the TCP into the held link's frame: a small
+    block at the contact centre is centred on the TCP."""
+    r, P, backend, _ = station
+    arm = "left"
+    ns = {"PLANNER": P}
+    for name in ("01_curobo_kinematics.py", "02_curobo_world.py"):
+        exec(compile(open(os.path.join(EXAMPLES, name)).read(), name, "exec"), ns)
+    q = np.asarray(r.state().q(planner.joints(r, arm)))[None]
+    slots = P.kinematics.kinematics_config.get_sphere_index_from_link_name("attached_object")
+    assert len(slots) > 0
+
+    def held_centres(spheres):
+        P.attachment_manager.update(spheres)
+        try:
+            state = P.compute_kinematics(curobo.JointState.from_position(q, joint_names=P.joint_names))
+        finally:
+            P.attachment_manager.detach("attached_object")
+        found = state.robot_spheres.reshape(-1, 4)[slots]
+        return found[found[:, 3] > 0], state.tool_poses.get_link_pose(P.tool_frames[0])
+
+    at_origin, tool = held_centres([[0.0, 0.0, 0.0, 0.01]])
+    tcp = tool.position[0]
+    approach = tool.get_rotation()[0][:, 2]                   # the planner's tool z: where the fingers point
+    offset = at_origin[0, :3] - tcp
+    print({"origin_sphere_from_tcp_m": offset.round(4).tolist(), "along_approach_m": float(offset @ approach)})
+    assert np.linalg.norm(offset) > 0.14                     # not the tool frame ...
+    assert abs(float(offset @ approach) + 0.1447) < 0.002    # ... the gripper link, 144.7 mm behind the TCP
+    block, _ = held_centres(ns["held_spheres"](r, (0.02, 0.02, 0.02), arm))
+    centre = block[:, :3].mean(axis=0)
+    print({"02_block_centre_from_tcp_m": (centre - tcp).round(5).tolist()})
+    assert np.linalg.norm(centre - tcp) < 0.001              # 02's spheres: centred on the TCP
+    assert not np.any(P.compute_kinematics(curobo.JointState.from_position(q, joint_names=P.joint_names))
+                      .robot_spheres.reshape(-1, 4)[slots][:, 3] > 0)    # detached again
+
+
+def test_stop_leaves_no_process_of_the_service_behind(tmp_path, monkeypatch):
+    """The service is killed while its worker is stuck (SIGSTOP), so the worker outlives it holding the GPU; stop()
+    still leaves no process of the service's group (/proc) and none of them on the GPU (nvidia-smi)."""
+    monkeypatch.setattr(planner_service, "STOP_GRACE_S", (2.0, 1.0))
+    svc = planner_service.Service(with_model_files(description(), S.kinematic_model()), str(tmp_path / "svc"))
+    svc.start()
+    group = svc.group()
+    workers = group - {svc.proc.pid}
+    assert workers and planner_service.gpu_memory_mib(group)              # a worker, on the GPU
+    for pid in workers:
+        os.kill(pid, signal.SIGSTOP)
+    os.kill(svc.proc.pid, signal.SIGKILL)
+    svc.proc.wait(10)
+    assert svc.group() >= workers                                         # the worker outlived its service
+    svc.stop()
+    assert svc.group() == set()
+    assert planner_service.group_pids(svc.pgid) == set()
+    time.sleep(1.0)
+    assert planner_service.gpu_memory_mib(group) == {}
+    assert svc._log is None
+
+
+def test_the_stand_in_plans_and_moves_from_inside_the_sandbox(tmp_path):
+    """--agent planner-standin --planner: scripts/agent/standin_planner.py in Pi's real bwrap sandbox, no model.
+    Through /run/robot-api/planner.sock and the kernel it runs the examples, plans to a pregrasp above a bowl and
+    moves there with r.move(knots, times=), and runs example 05 once (its outcome is printed, not asserted: a grasp
+    of a bowl's wall may miss); the run's calls.jsonl has the calls."""
+    tag = f"test-planner-standin-{int(time.time())}"
+    env = dict(os.environ, PYTHONPATH=ROOT)
+    done = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "agent_run_real.py"), "--sim", "stack_bowls",
+                           "--seed", "0", "--agent", "planner-standin", "--planner", "--tag", tag, "--wall-h", "0.2",
+                           "--linger-s", "1", "--streams-fps", "0", "--streams-depth-fps", "0", "--no-video"],
+                          capture_output=True, text=True, cwd=ROOT, env=env, timeout=1500)
+    run = os.path.join(os.path.expanduser(os.environ.get("ROBOT_HOME", "~/robot-cell")), "agent-runs", tag)
+    assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
+    steps = {s["step"]: s for s in json.load(open(os.path.join(run, "workspace", "standin-planner.json")))["steps"]}
+    calls = [json.loads(line) for line in open(os.path.join(run, "planner", "calls.jsonl"))]
+    meta = json.load(open(os.path.join(run, "meta.json")))
+    print(json.dumps({"run": run, "calls": meta["planner"].get("summary"),
+                      **{k: {kk: v for kk, v in s.items() if kk not in ("output", "bowls")} for k, s in steps.items()}},
+                     indent=1, default=str))
+    assert all(steps[f"example {n}"]["ok"] for n in ("01_curobo_kinematics.py", "02_curobo_world.py", "03_move.py",
+                                                    "05_queued_motion.py"))
+    assert steps["frames and bowls"]["ok"]
+    assert steps["pregrasp"]["ok"], steps["pregrasp"]
+    assert len(calls) > 0 and all(c["status"] == 200 for c in calls)
+    assert steps["example 05 queued"]["ok"] and "example 05 ended" in steps                  # it ran; its outcome

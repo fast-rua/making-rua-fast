@@ -75,14 +75,17 @@ rpc.jsonl (the RPC stream both ways), driver.jsonl (each message's hand-over, ea
 meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
 prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
-scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command).
+scripts/agent/standin_pi.sh in Pi's place (no model call, no robot command). --agent planner-standin --planner runs
+scripts/agent/standin_planner.py there instead: the planner's examples, a planned move and example 05 through the
+kernel and the planner's socket, no model (tests/test_planner_live.py).
 
 --planner (Phase 3b, off by default) serves ORA's cuRobo V2 planner to the agent (scripts/planner_service.py): ORA's
 own `ora planner serve`, from the ORA checkout $ORA_PLANNER under $CUROBO_V2_PYTHON, started and warmed before the
 agent's clock starts, on this station's URDF and base poses; the sandbox reaches it only through
 /run/robot-api/planner.sock ($CUROBO_BRIDGE_URL), every call logged in RUN/planner/calls.jsonl (service.json, the
-worker's log and the robot file beside it). The agent gets planner/ (ORA's curobo_client.py with its transport,
-ORA's open_timing behind planner/timing.py, the examples from ORA's tutorial) and docs/PLANNER.md, read-only, and
+worker's log and the robot file beside it). The agent gets planner/ (this repository's adapters and examples, and
+ORA's curobo_client.py and open_timing with what it imports, bound file by file from $ORA_PLANNER after their sha256
+is checked: planner_service.ORA_FILES) and docs/PLANNER.md, read-only, and
 AGENTS.md gets PLANNER.md after the manual. meta.json's planner records the service and a summary of its calls.
 --vision gives the agent ORA's perception (`import vision`, docs/VISION.md): `vision.ground`, `vision.segment` and
 `vision.grasps`, plain functions on frames that return numpy. scripts/vision_proxy.py serves them on a unix socket in
@@ -779,7 +782,7 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
                  pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, planner: bool = False,
-                 vision: bool = False) -> list:
+                 vision: bool = False, planner_binds: list | None = None) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
@@ -804,7 +807,7 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         i = a.index("--clearenv")
         binds = [x for n in PI_EXTENSIONS for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         if standin:
-            binds += [x for n in ("standin_pi.sh", "standin_vision.py")
+            binds += [x for n in ("standin_pi.sh", "standin_vision.py", "standin_planner.py")
                       for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_PRUNE_AFTER": str(prune[0]),
                "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
@@ -837,6 +840,7 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         extra += ["--setenv", "ROBOT_RECORDING_DIR", RECORDINGS]
     if planner:                                          # the planner service's socket (scripts/planner_service.py)
         extra += ["--setenv", "CUROBO_BRIDGE_URL", f"unix:{ar.SOCKS}/{PLANNER_SOCK}"]
+        binds += list(planner_binds or [])               # ORA's files of the package, read-only from $ORA_PLANNER
     if events:
         extra += ["--setenv", "ROBOT_KERNEL_EVENTS", events]
         if staggered:
@@ -1567,13 +1571,16 @@ def main():
                     "least M m apart")
     ap.add_argument("--scene-arg", action="append", default=[], metavar="KEY=VALUE", help="--sim: a keyword for the scene")
     ap.add_argument("--tag", help="run directory name under " + ar.RUNS)
-    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "vision-standin", "prompt-input"],
+    ap.add_argument("--agent", choices=["codex", "pi", "standin", "pi-standin", "vision-standin", "planner-standin",
+                                        "prompt-input"],
                     default="codex",
                     help="codex (the default); pi: Pi 1.3.0 in RPC mode (module docstring); standin: a script that "
                     "probes the sandbox and sends no robot command; pi-standin: the same in Pi's sandbox; "
                     "vision-standin (with --vision): scripts/agent/standin_vision.py in Pi's sandbox, which calls "
                     "vision.ground, segment and grasps (from a kernel.queue action) and moves one arm to a reachable "
-                    "pregrasp; prompt-input: Codex renders its model-visible input (no model call)")
+                    "pregrasp; planner-standin (with --planner and --sim): scripts/agent/standin_planner.py in Pi's "
+                    "sandbox, the planner's examples, a planned move and example 05 through the kernel, no model; "
+                    "prompt-input: Codex renders its model-visible input (no model call)")
     ap.add_argument("--pi-profile", choices=sorted(PI_PROFILES), default=PI_PROFILE["profile"],
                     help="--agent pi: the model and its endpoint (PI_PROFILES; default %(default)s)")
     ap.add_argument("--endpoint", default=None,
@@ -1697,9 +1704,11 @@ def main():
     else:
         task = real_yam.TASKS[a.task]
         instruction = a.instruction or task.instruction(towel)
-    pi = a.agent in ("pi", "pi-standin", "vision-standin")
+    pi = a.agent in ("pi", "pi-standin", "vision-standin", "planner-standin")
     if a.agent == "vision-standin" and not a.vision:
         ap.error("--agent vision-standin exercises vision: it needs --vision")
+    if a.agent == "planner-standin" and not (a.planner and a.sim):
+        ap.error("--agent planner-standin needs --planner and --sim")
     PI_PROFILE = PI_PROFILES[a.pi_profile]
     a.endpoint = a.endpoint or PI_PROFILE["endpoint"]
     a.key_file = a.key_file or PI_PROFILE["key_file"]
@@ -1747,6 +1756,12 @@ def main():
                  f"{ar.CODEX_PKG}/bin/codex login --device-auth")
     if not os.path.exists(BWRAP):
         ap.error(f"{BWRAP} is missing")
+    if a.planner:                                        # ORA's checkout and its files of the package, before anything
+        import planner_service
+        try:
+            planner_service.ora_files()
+        except (RuntimeError, OSError, subprocess.CalledProcessError) as e:
+            ap.error(f"--planner: {e}")
     report = None
     if a.vision:
         a.vision_python = vision_python(a.vision_python)
@@ -1756,11 +1771,14 @@ def main():
         if not os.path.exists(os.path.join(PI_MODULES, ar.PI_PACKAGE, "package.json")):
             ap.error(f"Pi is not installed at {PI_MODULES} (npm install --prefix {os.path.dirname(PI_MODULES)} "
                      f"{ar.PI_PACKAGE}@1.3.0, or set PI_MODULES)")
-        key = model_key(a.key_file, a.key_name)
-        try:
-            models_reported = endpoint_models(a.endpoint, key)
-        except Exception as e:                           # noqa: BLE001
-            ap.error(f"the model endpoint {a.endpoint} does not answer: {e!r}")
+        if a.agent == "planner-standin":                 # no model: a key of its own, which nothing ever sends
+            key = "planner-standin-" + secrets.token_urlsafe(24)
+        else:
+            key = model_key(a.key_file, a.key_name)
+            try:
+                models_reported = endpoint_models(a.endpoint, key)
+            except Exception as e:                       # noqa: BLE001
+                ap.error(f"the model endpoint {a.endpoint} does not answer: {e!r}")
 
     # ---- a simulated station (--sim): its robotd, started here
     sim_proc = sim_ctl = None
@@ -1802,6 +1820,7 @@ def main():
             shutil.copytree(src, dst, ignore=shutil.ignore_patterns(*ar.AGENT_CODE_SKIP))
         else:
             shutil.copy2(src, dst)
+    planner_binds = planner_service.sandbox_binds(code) if a.planner else []    # ORA's files: bound, not copied
     with open(os.path.join(run, "robotd", "README"), "w") as f:
         f.write(f"robotd's recording is {record}; this episode's requests start at byte {req_offset} of its "
                 "requests.jsonl\n")
@@ -1832,6 +1851,7 @@ def main():
              ["/bin/bash", f"{ar.HARNESS}/standin_pi.sh", f"{sim_ctl}/ctl/control.sock" if sim_ctl else "/nonexistent",
               *hidden] if a.agent == "pi-standin" else
              [f"{ar.ROBOT_VENV}/bin/python", f"{ar.HARNESS}/standin_vision.py"] if a.agent == "vision-standin" else
+             [f"{ar.ROBOT_VENV}/bin/python", f"{ar.HARNESS}/standin_planner.py"] if a.agent == "planner-standin" else
              pi_argv() if a.agent == "pi" else
              [f"{ar.CODEX_DIR}/bin/codex", "app-server", "--stdio"] if steer
              else ar.agent_argv(a.agent, a.prompt, run, llm))
@@ -1880,7 +1900,8 @@ def main():
                             "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
                                                             *(["planner"] if a.planner else []),
                                                             *(["vision"] if a.vision else [])])},
-            "planner": {"enabled": a.planner},
+            "planner": {"enabled": a.planner, **({"ora_files": {rel: list(v) for rel, v in
+                                                             planner_service.ORA_FILES.items()}} if a.planner else {})},
             **({"vision": {"on": True, "python": a.vision_python, "report": report}} if a.vision else {}),
             "arms_start": state, "limits": {"wall_s": a.wall_h * 3600, "memory_gb": a.mem_cap_gb,
                                             "process_memory_gb": a.mem_cap_process_gb},
@@ -1952,9 +1973,10 @@ def main():
         if push:
             os.makedirs(os.path.join(ws, ".robot", "events"), exist_ok=True)
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
-                            a.agent in ("standin", "pi-standin", "vision-standin"), cams_dir,
+                            a.agent in ("standin", "pi-standin", "vision-standin", "planner-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
-                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner, vision=a.vision)
+                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner, vision=a.vision,
+                            planner_binds=planner_binds)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]

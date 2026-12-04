@@ -1,9 +1,7 @@
 # Debugging a move
 
-<!-- fork: from ORA's ora/policy/tutorials/primitives-v1/04_debugging.md (ORA 09cb6a24f); the sections on the planner and IK are ORA's; each change is marked `fork:`. Where ORA names its host's checks, re-check and receipts, this names the driver's (docs/MANUAL.md) and the kernel's queue. -->
-
 Read the whole answer first: cuRobo's results are numbers (`.success`, `.feasible`, `.position_error`), the
-checks name what and where (fork: cuRobo's `check` per row; the driver's refusal and `Result.reason`). Change what the attempt
+checks name what and where (cuRobo's `check` per row; the driver's refusal and `Result.reason`). Change what the attempt
 rests on before trying again: the same call on the same premise fails the same way, and two failures alike mean the
 premise is what to test.
 
@@ -20,7 +18,7 @@ no other arm. Tell the cases apart with its own calls, named here as the pipelin
 | `.success` False; `RobotCollisionChecker(planner).validate(start.position[None])` False | `start_in_collision` | The hand already touches your grid (after a grasp or a stop): back out first with a short straight line along minus the approach (03, `touching=True`), or carve where the hand is. |
 | `.success` False; `.get_bound(start.position[None])` not zero | `start_outside_limits` | A joint sits past a limit: `plan_cspace` to joints inside `spec.joint_limits_rad` first. |
 | `.success` False, the start clear | `path_blocked` | The goal solves, the route does not (`get_interpolated_plan()` is the best, colliding one): a waypoint higher up; on two arms, the other moved away first, or both in one planner, `MotionPlanner.connect(robot=curobo.DUAL_ROBOT)` where it is not None. |
-| `curobo.BridgeError` (fork: ORA's `robot.NotFromScripts` too) | | No planner answers now: read the joints again (`r.state()`) and plan again. `curobo.ServiceRestarted`: the world, held spheres and locked joints you set are gone: set them again. |
+| `curobo.BridgeError` | | No planner answers now: read the joints again (`r.state()`) and plan again. `curobo.ServiceRestarted`: the world, held spheres and locked joints you set are gone: set them again. |
 
 ## IK: `ik_solver.solve_pose` (`.success`, `.feasible`, `(goals, seeds)`)
 
@@ -28,9 +26,9 @@ no other arm. Tell the cases apart with its own calls, named here as the pipelin
 - One seed fails where another succeeds: a wrist branch. Keep the seed that solved; with empty jaws, try the twin.
 - Your chain (01, `straight_path`) steps more than its limit: the line crosses a branch. Split it there, or
   `plan_pose` to its end.
-- One pose per call is one request each: one call takes every pose of a batch (01, `reach_map`). (fork: ORA counts them against an allowance, `script_query_limit`; here they cost time.)
+- One pose per call is one request each: one call takes every pose of a batch (01, `reach_map`).
 
-## Your checks: cuRobo's `RobotCollisionChecker(planner).check`, your support height (fork: ORA's `screen_path`, `support_path`, `contact_path` are its host's)
+## Checks you may ask for: cuRobo's `RobotCollisionChecker(planner).check`, your support height
 
 - `within_limits` False, `self_collision` > 0: the row index says where. The other arm is not in the planner's model:
   keep the arms apart (the driver refuses moves that bring them too close), or move one at a time.
@@ -46,14 +44,13 @@ no other arm. Tell the cases apart with its own calls, named here as the pipelin
 
 - `paced_path_wrist_unwind`: the wrist turns the long way round. Empty jaws: the twin (01). Holding: `plan_pose`.
 - `paced_motion_budget`: longer than `budget`. A shorter move; or `cut=True`, which keeps the first part that fits
-  (`fraction_of_move`): go on from where it ends. (fork: no budget is set here unless you give one.)
+  (`fraction_of_move`): go on from where it ends. No budget is set unless you give one.
 
-## The driver refused it (fork: ORA's re-check, `robot.TrajectoryRefused`)
+## The driver refused it
 
 `r.move` checks every path before it moves (MANUAL, The calls): the joint limits, each point's speed against
 `r.description["velocity_limit"]`, the fence and the gripper floor where the driver has them, the arms' separation.
-A refusal is `InvalidCommand`, nothing ran, and its message names the point, the joint and the limit (fork: ORA says
-such a refusal means a check of yours was skipped; here the driver's check is the check):
+A refusal is `InvalidCommand`, nothing ran, and its message names the point, the joint and the limit:
 
 | What it says | Why it usually happens | Change |
 |---|---|---|
@@ -65,7 +62,7 @@ such a refusal means a check of yours was skipped; here the driver's check is th
 A path whose first row is not where the arm is moves there within one tick: plan from the measured joints, or from
 where the queue leaves the arm (`kernel.planned_end()`), never from a stored state.
 
-## It ran and did not arrive (fork: the action's report; ORA's `.error_code`)
+## It ran and did not arrive
 
 - `Aborted` (`cannot_track`): the arm was held back, usually by contact: re-measure, back off, plan with more
   clearance. `Fault`: a guard latched (`r.recover()`, then look before moving again).
@@ -73,8 +70,8 @@ where the queue leaves the arm (`kernel.planned_end()`), never from a stored sta
   to about 1 cm while it moves and settles within a few mm (MANUAL, Accuracy).
 - After any stop the next plan starts from the joints the arm has now, measured again.
 
-## The jaw: `r.gripper` (fork: ORA's `gripper_command`)
+## The jaw: `r.gripper`
 
 - reason `stalled` on a close: something may be between the fingers (`Result.width` is what it holds). Verify it:
   lift a little and measure the object again; it rose with the jaw, or it did not.
-- reason `reached` on a close: it closed on nothing. Open, measure again, choose a new grasp.
+- `.empty` on a close: it closed on nothing. Open, measure again, choose a new grasp.

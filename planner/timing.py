@@ -10,10 +10,12 @@ docstring is the method: the path on nodes, every cap at once, a forward-backwar
 check, the budget). `FAST`, `NORMAL`, `CAREFUL`, `Pace`, `SLOW_APPROACH_M` and `UNBOUNDED` are ORA's too. This
 module adds only what ORA reads from its own host, from this station instead:
 
-- the facts (`facts`): one row every `planner.settings["interpolation_dt_s"]` (0.02 s, the planner's own spacing);
-  the joint speed ceiling, the slowest arm joint's `r.description["velocity_limit"]` (a path faster than it is
-  refused by `r.move`); the joint limits, the planner's (this station's URDF); no jerk or acceleration ceiling, as
-  `r.description` states none (ORA's rule where a robot states none);
+- the facts (`facts`), as ORA's spec states them for its YAM (ora/agent/code_mode/robot_spec.py,
+  ora/contracts/yam_station.py): one row every `planner.settings["interpolation_dt_s"]` (0.02 s, the planner's own
+  spacing, ORA's YAM control period); one joint speed ceiling for every joint, here the slowest arm joint's
+  `r.description["velocity_limit"]` (ORA's facts hold one number; a path faster than a joint's limit is refused by
+  `r.move`); the acceleration ceiling ORA derives for its YAM, that speed over `RAMP_S` (0.25 s); the joint limits,
+  the planner's (this station's URDF); no jerk, as neither spec states one (ORA's `UNSTATED_JERK_RAD_S3`);
 - the FK of the tool frame, from the planner (`planner.compute_kinematics`, one request a call), where ORA asks the
   episode's planner the same way;
 - the answer as `Retimed`: `knots` per arm, one row per tick after the path's first row, and `times`, when each is
@@ -31,6 +33,11 @@ from .ora_typed import open_timing
 from .ora_typed.timing import CAREFUL, CAPS, FAST, NORMAL, SLOW_APPROACH_M, UNBOUNDED, Pace
 
 
+#: ORA's YAM reaches its joint speed ceiling in this long (ora/contracts/yam_station.py TIMING_RAMP_S: its spec's
+#: joint_accel_rad_s2 is MAX_JOINT_SPEED_RAD_S / TIMING_RAMP_S); this driver's own joint moves ramp alike (4 x vmax).
+RAMP_S = 0.25
+
+
 def facts(r: Any, planner: Any) -> open_timing.Facts:
     """What the timing reads of the robot, from this station (module docstring)."""
     desc = r.description
@@ -38,7 +45,7 @@ def facts(r: Any, planner: Any) -> open_timing.Facts:
     arm_joints = [name for arm in desc["arms"].values() for name in arm["joints"]]
     ceiling = min(float(desc["velocity_limit"][name]) for name in arm_joints)
     limits = np.asarray(planner.kinematics.get_joint_limits().position, dtype=float).T     # (joints, 2)
-    return open_timing.Facts(tick, ceiling * tick, limits, open_timing.UNSTATED_JERK_RAD_S3)
+    return open_timing.Facts(tick, ceiling * tick, limits, open_timing.UNSTATED_JERK_RAD_S3, ceiling / RAMP_S)
 
 
 def planner_fk(planner: Any):
@@ -93,5 +100,5 @@ def retime(rows: Mapping[str, Any], caps: Any = NORMAL, slow_caps: Any = None, *
                    answer.get("duration_s"), answer)
 
 
-__all__ = ["CAPS", "CAREFUL", "FAST", "NORMAL", "Pace", "Retimed", "SLOW_APPROACH_M", "UNBOUNDED", "facts",
+__all__ = ["CAPS", "CAREFUL", "FAST", "NORMAL", "Pace", "RAMP_S", "Retimed", "SLOW_APPROACH_M", "UNBOUNDED", "facts",
            "planner_fk", "retime"]

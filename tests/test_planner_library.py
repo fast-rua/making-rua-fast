@@ -15,23 +15,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import planner_service  # noqa: E402
 
-from planner import timing  # noqa: E402
-
-#: planner/ file -> ORA's file at planner_service.PIN, and its sha256 there.
-BOUND = {
-    "planner/curobo_client.py": ("ora/agent/code_mode/curobo_client.py",
-                                 "2ee1d40461e32edafdf5a7dcd0c8d27afd913003f65a4bdbe88f35c83f52acb3"),
-    "planner/ora_typed/open_timing.py": ("ora/agent/code_mode/typed/open_timing.py",
-                                         "80231b46384635a960b0924d9654d2b6493a850ae96d3a9a7545e2ae75f2e984"),
-    "planner/ora_typed/timing.py": ("ora/agent/code_mode/typed/timing.py",
-                                    "8a3480600810bb9fa62c63d7bd442a830f83812307de56f33ffb883cf2326433"),
-    "planner/ora_typed/errors.py": ("ora/agent/code_mode/typed/errors.py",
-                                    "051157368688008ed35a4208aae2100e3c4c34fcebfb590982b2f38d17c90949"),
-    "planner/ora_typed/motion.py": ("ora/agent/code_mode/typed/motion.py",
-                                    "950a1b0db1680429f7d8fff9022d8cd3ac27746e2049cb44f5b9ee1cb04535f1"),
-    "planner/ora_typed/wire.py": ("ora/agent/code_mode/typed/wire.py",
-                                  "9e4776142f9408a8a6832698732fd97c1ace60a93cc4a912b5377bd798eb7143"),
-}
+try:
+    from planner import timing  # noqa: E402  (the package with ORA's files: tests/conftest.py)
+except ImportError as e:
+    pytest.skip(f"no planner package with ORA's files ({e})", allow_module_level=True)
 
 
 def _sha(path):
@@ -45,22 +32,25 @@ def _ora():
         pytest.skip(f"no ORA checkout for the planner ({e})")
 
 
-@pytest.mark.parametrize("ours", sorted(BOUND))
-def test_oras_files_are_bound_unchanged(ours):
-    assert _sha(os.path.join(ROOT, ours)) == BOUND[ours][1]
+@pytest.mark.parametrize("ours", sorted(planner_service.ORA_FILES))
+def test_oras_files_are_not_copied_into_the_repository(ours):
+    assert not os.path.exists(os.path.join(ROOT, ours))
 
 
-@pytest.mark.parametrize("ours", sorted(BOUND))
-def test_the_recorded_hashes_are_oras_at_the_pin(ours):
+@pytest.mark.parametrize("ours", sorted(planner_service.ORA_FILES))
+def test_the_listed_hashes_are_oras_at_the_pin(ours):
     found = _ora()
-    assert _sha(os.path.join(found["ora"], BOUND[ours][0])) == BOUND[ours][1]
+    src, sha = planner_service.ORA_FILES[ours]
+    assert _sha(os.path.join(found["ora"], src)) == sha
 
 
 def test_the_library_needs_only_the_standard_library_and_numpy():
+    import planner
+    pkg = os.path.dirname(os.path.dirname(planner.__file__))         # the assembled package (tests/conftest.py)
     code = ("import sys; import planner, planner.timing, planner.transport; "
             "bad = sorted(m.split('.')[0] for m in sys.modules if m.split('.')[0] in "
             "('scipy', 'torch', 'cv2', 'mujoco', 'ora', 'robotd', 'curobo')); print(bad)")
-    out = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {ROOT!r}); {code}"],
+    out = subprocess.run([sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {pkg!r}); {code}"],
                          capture_output=True, text=True, cwd="/")
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == "[]"
@@ -143,7 +133,8 @@ def test_retime_answers_as_oras_open_timing_on_the_same_input():
     r, planner = _station()
     facts = timing.facts(r, planner)
     cases = _cases()
-    payload = {"facts": [facts.tick_s, facts.max_step_rad, facts.joint_limits_rad.tolist(), facts.jerk_rad_s3],
+    payload = {"facts": [facts.tick_s, facts.max_step_rad, facts.joint_limits_rad.tolist(), facts.jerk_rad_s3,
+                         facts.joint_accel_ceiling],
                "cases": cases}
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV")}
     env["PYTHONPATH"] = found["ora"]
@@ -172,6 +163,7 @@ def test_retime_facts_are_this_stations():
     facts = timing.facts(r, planner)
     assert facts.tick_s == 0.02
     assert abs(facts.joint_speed_ceiling - 3.0) < 1e-12            # the slowest joint's velocity_limit
+    assert abs(facts.joint_accel_ceiling - 12.0) < 1e-12           # ORA's YAM rule: that speed over 0.25 s
     np.testing.assert_array_equal(facts.joint_limits_rad, np.asarray(LIMITS).T)
     path = np.linspace([0.0, 1.0, 1.0, 0.0, 0.0, 0.0], [0.8, 1.6, 0.4, 0.2, -0.3, 0.5], 50)
     t = timing.retime({"left": path}, timing.FAST, r=r, planner=planner, fk=_fk)
