@@ -274,7 +274,8 @@ class Witness(threading.Thread):
             t = time.time()
             try:
                 r = r or robot.connect(self.addr, name="agent_run_real/witness")
-                for name, f in r.cameras(self.cameras, depth=False).items():
+                for name, f in ((n, f) for c in self.cameras            # one per request (record_episode.grab_each)
+                                for n, f in r.cameras([c], depth=False).items()):
                     stamp = time.strftime("%H%M%S", time.localtime(t))
                     write_png(os.path.join(self.out, f"{stamp}-{name}.png"), np.ascontiguousarray(f.rgb[::4, ::4]))
                     self.frames += 1
@@ -1207,7 +1208,7 @@ def main():
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, a.agent == "standin",
                             cams_dir, events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
-        have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the sim's station has no front camera
+        have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
         witness = Witness(a.robot, os.path.join(run, "witness"), a.witness_s, cameras=wcams)
         witness.start()

@@ -1,9 +1,10 @@
 """MuJoCo scene of the bimanual I2RT YAM station (`yam_station_linear_4310_d405`, i2rt v1.4.0).
 
 i2rt's station MJCF carries kinematics and inertia only. This module adds what a simulation needs: the table, the
-objects, one torque motor per arm joint and per gripper, joint armature and friction, finger friction, and the three
-D405 cameras. The world frame is the cell's public frame: the origin midway between the arm bases on the table top,
-+x forward, +z up, so the left base is at y = +0.305 and the right one at y = -0.305 (ORA's `yam_station` convention).
+objects, one torque motor per arm joint and per gripper, joint armature and friction, finger friction, the three
+D405 cameras and the fixed front camera. The world frame is the cell's public frame: the origin midway between the arm
+bases on the table top, +x forward, +z up, so the left base is at y = +0.305 and the right one at y = -0.305 (ORA's
+`yam_station` convention).
 """
 from __future__ import annotations
 
@@ -24,6 +25,14 @@ ARM_JOINTS = {arm: [f"{arm}_joint{i}" for i in range(1, 7)] for arm in ARMS}
 FINGER_JOINTS = {arm: (f"{arm}_joint7", f"{arm}_joint8") for arm in ARMS}
 TCP_SITES = {arm: f"tcp_{arm}" for arm in ARMS}
 CAMERAS = {"left_wrist": "left_camera", "right_wrist": "right_camera", "top": "top_camera"}   # name -> body
+# Cameras fixed in the world (on no body): where each stands and the point it looks at (world), the direction that is up
+# in its image (MuJoCo's up hint), its vertical field of view and its image size. `front` is ORA's physics cell's
+# (ORA ad39f728e: sim_cell.DEFAULT_WORLD["fixed_cameras"]["front"], scene.SIM_FOVY_DEG["fixed"], SIM_IMAGE_SIZE: an
+# 848 x 480 D435i view) high over the arms' bases, looking forward and down at the table, raised by the 93 mm its table
+# lies below the bases there (here the table top is the base plane), so it sees the table as ORA's does.
+FIXED_CAMERAS = {"front": {"position_m": (0.06, 0.09, 0.98 + 0.093), "look_at_m": (0.43, 0.01, -0.09 + 0.093),
+                           "up_hint": (1.0, 0.0, 0.0), "fovy_deg": 42.0, "size_px": (848, 480)}}
+CAMERA_NAMES = (*CAMERAS, *FIXED_CAMERAS)
 FINGER_OPEN_M = 0.04695              # per finger; the opening between the pads is twice the joint7 travel
 # Motor limits (DM4340 on joints 1-3, DM4310 on 4-6 and the gripper), from ORA's yam_station table.
 TORQUE_LIMIT_NM = [28.0, 28.0, 28.0, 10.0, 10.0, 10.0]
@@ -274,8 +283,8 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.noslip_iterations = 2
-    spec.visual.global_.offwidth = max(cfg.camera_width, 640)
-    spec.visual.global_.offheight = max(cfg.camera_height, 480)
+    spec.visual.global_.offwidth = max(cfg.camera_width, 640, *(c["size_px"][0] for c in FIXED_CAMERAS.values()))
+    spec.visual.global_.offheight = max(cfg.camera_height, 480, *(c["size_px"][1] for c in FIXED_CAMERAS.values()))
     _shift_world_children(spec, STATION_TO_WORLD_Y)
 
     # Joint dynamics: reflected rotor inertia, a little damping and friction (real motors are not ideal).
@@ -448,6 +457,10 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
     # its -z with +y up, so it sits in the optical frame turned half a turn about x.
     for cam, body_name in CAMERAS.items():
         spec.body(body_name).add_camera(name=cam, quat=[0, 1, 0, 0], fovy=cfg.camera_fovy_deg)
+    for cam, c in FIXED_CAMERAS.items():
+        made = wb.add_camera(name=cam, pos=list(c["position_m"]), fovy=c["fovy_deg"])
+        made.alt.type = mujoco.mjtOrientation.mjORIENTATION_XYAXES
+        made.alt.xyaxes = _look_at(c["position_m"], c["look_at_m"], c["up_hint"])
 
     # Motors: joint-space PD servos, force = kp*(ctrl - q) - kd*dq, clamped to the motor's torque. kp and kd are
     # changed at run time (the driver's per-command gains), as i2rt's command_joint_state(pos, vel, kp, kd) does on
@@ -468,6 +481,23 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
                           biasprm=[0, -2 * GRIPPER_KP, -2 * GRIPPER_KD] + [0] * 7, forcelimited=True,
                           forcerange=[-2 * GRIPPER_FORCE_LIMIT_N, 2 * GRIPPER_FORCE_LIMIT_N])
     return spec
+
+
+def _look_at(position, target, up_hint) -> list:
+    """MuJoCo `xyaxes` of a camera at `position` looking at `target` (as ORA's scene._look_at)."""
+    forward = np.asarray(target, float) - np.asarray(position, float)
+    forward /= np.linalg.norm(forward)
+    x_axis = np.cross(forward, np.asarray(up_hint, float))
+    if np.linalg.norm(x_axis) < 1e-6:
+        raise ValueError("camera up hint is parallel to its view")
+    x_axis /= np.linalg.norm(x_axis)
+    y_axis = np.cross(x_axis, forward)              # MuJoCo camera +y is image up
+    return [*x_axis.tolist(), *y_axis.tolist()]
+
+
+def camera_size(cfg: SceneConfig, name: str) -> tuple:
+    """A camera's image size (width, height): a fixed camera's own, else the scene's."""
+    return tuple(FIXED_CAMERAS[name]["size_px"]) if name in FIXED_CAMERAS else (cfg.camera_width, cfg.camera_height)
 
 
 def _add_cloth(spec: mujoco.MjSpec, c: Cloth) -> None:

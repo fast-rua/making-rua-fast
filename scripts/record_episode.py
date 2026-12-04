@@ -5,7 +5,8 @@ it can also be started by hand on a running one):
     python scripts/record_episode.py --out clip.mp4 --every 0.25 --speed 2           # anything, until Ctrl-C
 
 Every --every seconds it grabs the cameras' colour images (no depth) through the robot client (camerad), puts them side
-by side under a bar with the run, the wall time and the time since the start, and pipes the frame to ffmpeg (the static
+by side (each fitted, its aspect kept, into a cell --width wide and as high as the first camera's aspect makes it)
+under a bar with the run, the wall time and the time since the start, and pipes the frame to ffmpeg (the static
 build that imageio-ffmpeg ships: H.264, CRF 28, a keyframe every 16 frames), which plays it at --speed x real time
 (fps = speed / every). The MP4 is fragmented and written as it goes, so it plays while it records and even if the
 recorder is killed. With --run it stops once RUN/meta.json says the episode is
@@ -51,6 +52,12 @@ def ffmpeg_exe() -> str:
     except ImportError:                                  # no wheel: the one on PATH
         import shutil
         return shutil.which("ffmpeg") or "ffmpeg"
+
+
+def grab_each(r, names) -> dict:
+    """Colour frames of the cameras named, one camera per request: robotd encodes a reply in one go while its control
+    loop waits for the interpreter, and top and front together (5.6 ms) outlast a 4 ms tick, each alone does not."""
+    return {n: f for name in names for n, f in r.cameras([name], depth=False).items()}
 
 
 def done(meta: str | None) -> bool:
@@ -244,7 +251,7 @@ def main():
         signal.signal(sig, lambda *_: stop.set())
 
     r = robot.connect(a.robot, name="record_episode")
-    first = r.cameras(a.cameras, depth=False)
+    first = grab_each(r, a.cameras)
     h0, w0 = next(iter(first.values())).rgb.shape[:2]
     w = a.width - a.width % 2
     h = int(round(w * h0 / w0 / 2)) * 2
@@ -266,11 +273,13 @@ def main():
         t = time.time()
         try:
             if frames is None:
-                frames = r.cameras(a.cameras, depth=False)
+                frames = grab_each(r, a.cameras)
             canvas = Image.new("RGB", (W, H), (16, 18, 22))
-            for i, name in enumerate(a.cameras):
-                img = Image.fromarray(np.ascontiguousarray(frames[name].rgb)).resize((w, h), Image.BILINEAR)
-                canvas.paste(img, (i * w, BAR))
+            for i, name in enumerate(a.cameras):         # each fitted into its cell, its own aspect kept
+                img = Image.fromarray(np.ascontiguousarray(frames[name].rgb))
+                k = min(w / img.width, h / img.height)
+                img = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.BILINEAR)
+                canvas.paste(img, (i * w + (w - img.width) // 2, BAR + (h - img.height) // 2))
             el = int(t - t0)
             ImageDraw.Draw(canvas).text(
                 (6, 5), f"{label}   {time.strftime('%H:%M:%S', time.localtime(t))}   +{el // 60:d}:{el % 60:02d}   "

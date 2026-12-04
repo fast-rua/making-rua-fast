@@ -491,7 +491,7 @@ class MujocoYamBackend(Backend):
         return self._kin_model
 
     def cameras(self, names=None, depth: bool = True) -> dict:
-        names = list(names or S.CAMERAS)
+        names = list(names or S.CAMERA_NAMES)
         return self._on_render_thread(self._render_cameras, names, depth)
 
     def _on_render_thread(self, fn, *args):
@@ -527,17 +527,28 @@ class MujocoYamBackend(Backend):
             self._opt = mujoco.MjvOption()
             self._opt.sitegroup[:] = 0                     # sites are markers, not things a camera sees
             # one renderer (one EGL context) for colour and depth: two contexts in one process gave intermittent
-            # garbage frames
-            self._renderer = mujoco.Renderer(self.model, self.cfg.camera_height, self.cfg.camera_width)
+            # garbage frames. It is as large as the largest camera; each camera renders into a window of its own size
+            sizes = [S.camera_size(self.cfg, n) for n in S.CAMERA_NAMES]
+            self._renderer = mujoco.Renderer(self.model, max(h for _, h in sizes), max(w for w, _ in sizes))
         return self._renderer
+
+    @staticmethod
+    def _viewport(rend, width: int, height: int) -> None:
+        """Render the next frames into a width x height window of the renderer's framebuffer, so cameras of different
+        sizes share one renderer. mujoco.Renderer (MuJoCo 3.17.0, pinned) keeps its size in _width, _height and _rect;
+        render() reads exactly that window."""
+        if (rend._width, rend._height) != (width, height):
+            rend._width, rend._height = width, height
+            rend._rect = mujoco.MjrRect(0, 0, width, height)
 
     def _render_cameras(self, names, depth):
         m, d = self.model, self.data
-        H, W = self.cfg.camera_height, self.cfg.camera_width
         rend = self._rend()
         out = {}
         for name in names:
             cid = m.camera(name).id
+            W, H = S.camera_size(self.cfg, name)
+            self._viewport(rend, W, H)
             with self.lock:                                # pose the scene from one physics state
                 rend.update_scene(d, camera=cid, scene_option=self._opt)
                 t = float(d.time)
@@ -566,6 +577,7 @@ class MujocoYamBackend(Backend):
 
     def _render_free(self, lookat, distance, azimuth, elevation) -> dict:
         rend = self._rend()
+        self._viewport(rend, self.cfg.camera_width, self.cfg.camera_height)
         cam = mujoco.MjvCamera()
         cam.lookat[:] = lookat
         cam.distance, cam.azimuth, cam.elevation = distance, azimuth, elevation
@@ -635,7 +647,9 @@ class MujocoYamBackend(Backend):
                                                                     1]).round(6).tolist()} for r in self.cfg.ropes],
                 "noise": self.cfg.noise_info or None,
                 "table_top_z": self.cfg.table_top_z, "table_x": list(self.cfg.table_x), "station_to_world_y": S.STATION_TO_WORLD_Y,
-                "urdf": S.STATION_URDF, "mjcf": S.STATION_XML, "cameras": dict(S.CAMERAS)}
+                "urdf": S.STATION_URDF, "mjcf": S.STATION_XML, "cameras": dict(S.CAMERAS),
+                "fixed_cameras": {n: {k: list(v) if isinstance(v, tuple) else v for k, v in c.items()}
+                                  for n, c in S.FIXED_CAMERAS.items()}}
 
     def set_object_pose(self, name: str, pos, quat=(1, 0, 0, 0), vel=None) -> None:
         j = self.model.joint(f"{name}_free")
