@@ -835,7 +835,8 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         if standin:
             binds += [x for n in ("standin_pi.sh", "standin_vision.py", "standin_planner.py")
                       for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
-        env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_PRUNE_AFTER": str(prune[0]),
+        env = {"ORA_PI_TEMPERATURE": "" if PI_PROFILE["temperature"] is None else str(PI_PROFILE["temperature"]),
+               "ORA_PI_PRUNE_AFTER": str(prune[0]),
                "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
                "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
         if "pi_views.js" in PI_EXTENSIONS:
@@ -1616,6 +1617,9 @@ def main():
                     "pregrasp; planner-standin (with --planner and --sim): scripts/agent/standin_planner.py in Pi's "
                     "sandbox, the planner's examples, a planned move and example 05 through the kernel, no model; "
                     "prompt-input: Codex renders its model-visible input (no model call)")
+    ap.add_argument("--temperature", default=None, metavar="T|server",
+                    help="--agent pi: the sampling temperature sent with every request, in place of the profile's; "
+                         "server: none is sent, so the server's default applies (as Codex's requests leave it)")
     ap.add_argument("--pi-profile", choices=sorted(PI_PROFILES), default=PI_PROFILE["profile"],
                     help="--agent pi: the model and its endpoint (PI_PROFILES; default %(default)s)")
     ap.add_argument("--endpoint", default=None,
@@ -1753,6 +1757,8 @@ def main():
     if a.agent == "planner-standin" and not (a.planner and a.sim):
         ap.error("--agent planner-standin needs --planner and --sim")
     PI_PROFILE = PI_PROFILES[a.pi_profile]
+    if a.temperature is not None:                       # --temperature: the profile's, replaced (None: not sent)
+        PI_PROFILE = {**PI_PROFILE, "temperature": None if a.temperature == "server" else float(a.temperature)}
     a.endpoint = a.endpoint or PI_PROFILE["endpoint"]
     a.key_file = a.key_file or PI_PROFILE["key_file"]
     a.key_name = a.key_name or PI_PROFILE["key_name"]
