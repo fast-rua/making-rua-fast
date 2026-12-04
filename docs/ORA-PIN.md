@@ -243,3 +243,30 @@ on every tick; the planner is optional; the kernel, the queue and the pushes dec
 - "Begin each turn with `Plan:`", the `BEFORE ACTUAL`/`AFTER ACTUAL` comparison, `robot.handoff` rules, the allowances
   (`budget`, `script_query_limit`), "pass no tolerances", "declare contact only ...", the episode's external judgment
   and `finish_episode` (this fork ends with `r.finish`).
+
+## Context vNext in the agent's requests (Phase 3d, `--context vnext`)
+
+`scripts/agent/pi_context_vnext.js`, the Pi extension `--context vnext` puts in `pi_context.js`'s place, imports ORA's
+Context vNext from the evaluator's pin above (`$ORA_PIN`): the engine `ora-pi/src/context/vnext/fold.ts`, its timeline
+model `model.ts` and ORA's Pi view `play.ts`. Node runs them as ORA's `ora-pi` does (`require` of the `.ts` files, types
+stripped). Their import closure is 18 files, measured with a module load hook (`tests/test_context_vnext.py`):
+`aging.ts`, `config.ts`, `core.ts`, `fold.ts`, `history.ts`, `measure.ts`, `model.ts`, `play.ts`, `receipt.ts` and `text.ts`
+under `vnext/`, and `context/canonical.ts`, `continuation.ts`, `limits.ts`, `pyutil.ts`, `core/continuations.ts`,
+`provider/continuation.ts`, `provider/py.ts` and `pyjson.ts`. `play.ts` takes its image size reader from ORA's
+benchmark adapter `core.ts`, and `core.ts` brings in the run-history writer and the provider continuation modules; they
+load and are never called. `scripts/context_vnext.py` `ORA_FILES` lists these files with `ora-pi/package.json` (it makes
+Node read `.ts` as ES modules) and the scheme `ora/policy/context_schemes/vnext-keep.json`, each with its sha256 at the
+pin. At launch each is checked and bound read-only at `/opt/harness/ora-vnext/<its path in ORA>`; `meta.json`
+`pi.context` records them. The extension reads its configuration from the scheme's `policy.context_vnext`. The
+scheme's prompt text (`vnext-keep.md`) is not used.
+
+**Not used, and why.** ORA's play runtime (`ora-pi/src/play/`: the Supervisor's acts and turns, its observations, its
+episode records) is not imported. `VNextPlayView` is used only to set up the configuration (`config.ts`, history off,
+the hard input limit). Its `project` and its fold cache are not used, for three reasons. They map every custom message
+to ORA's play kinds. They fold without the request's fixed bytes (system prompt and tools). They key their cache on
+the copies of the session that Pi 1.3.0 makes for every request. The extension makes the same calls (`fold`,
+`ingest`, `layout`, `play.ts` `toVMsg` and `render`) through its own adapter. The adapter maps this harness's messages
+to the engine's kinds, passes the fixed bytes as the fold's `toolsBytes` as ORA's benchmark core does, keeps the first
+copy of each message, and words a removed image as `pi_context.js` does. Folding whole exchanges into receipts
+(`receipt.ts`) is the engine's and stays as it is. It happens only above 0.6 of the hard input limit (618,086 tokens
+with the 1,048,576-token window), and its receipt text is ORA's.

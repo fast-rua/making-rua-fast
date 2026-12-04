@@ -243,3 +243,26 @@ def test_a_run_without_a_model_or_a_journal(tmp_path):
     assert p["reported"]["actions"]["started"] == 0 and p["reported"]["model"]["calls"] == 0
     assert p["reported"]["arm_moving_s"] == 0 and p["reported"]["verdict"] is None
     assert (p["reported"]["task_wall_s"], p["reported"]["end"]) == (10.0, "episode_end")
+
+
+def test_context_prefix_and_rewrites(tmp_path):
+    """The requests' context: the proxy's extends_previous after the first request, the cached share, and the
+    rewrites the driver logged (vnext's context events; pi_context.js's prunes)."""
+    run = tmp_path / "run"
+    (run / "pi").mkdir(parents=True)
+    calls = [(False, 1000, 0), (True, 1500, 1000), (False, 1200, 100), (True, 1400, 1200)]
+    with open(run / "pi" / "requests.jsonl", "w") as f:
+        f.write(json.dumps({"path": "/v1/models", "status": 200}) + "\n")
+        for ext, prompt, cached in calls:
+            f.write(json.dumps({"path": "/v1/chat/completions", "status": 200, "extends_previous": ext,
+                                "usage": {"prompt_tokens": prompt, "prompt_tokens_details": {"cached_tokens": cached}}})
+                    + "\n")
+    with open(run / "pi" / "driver.jsonl", "w") as f:
+        f.write(json.dumps({"type": "request", "seq": 3}) + "\n")
+        f.write(json.dumps({"type": "context_event", "request": 3, "event": "age", "aged": [1, 2], "folded": []}) + "\n")
+    meta = {"pi": {"context": {"setting": "vnext"}}}
+    c = P.context_stats(str(run), meta)
+    assert c == {"setting": "vnext", "requests": 4, "prefix_kept": 2, "prompt_tokens": 5100, "cached_tokens": 2300,
+                 "cached_share": 0.451, "changes": [{"request": 3, "kind": "age", "aged": [1, 2], "folded": []}]}
+    assert P.context_stats(str(run), {}) is None                     # not a Pi run
+    assert P.context_stats(str(run), {"pi": {}})["setting"] == "baseline"

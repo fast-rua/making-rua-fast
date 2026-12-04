@@ -17,9 +17,18 @@ message's request: every session message before it, as Pi turned them into a req
 
 Images are taken from the session, which holds each one as it was sent; an image the retention replaced is the line
 naming its file, as in the request. A run recorded with --dump-requests has its bodies saved (pi/request-bodies/);
-those are read instead (dumped_body). verify() compares every rebuilt request with the proxy's log: message count,
-image count, bytes, and the proxy's message-prefix count (same_messages: how many leading messages equal the previous
-request's, by hash). Standard library only.
+those are read instead (dumped_body).
+
+A run made with --context vnext (meta.json pi.context.setting) had scripts/agent/pi_context_vnext.js in step 1's
+place: ORA's Context vNext, which ages older exchanges. Its requests are rebuilt by that extension's own view, run by
+Node over the session (scripts/decision/dr_vnext.js, ORA's files from the pinned checkout, checked as for the
+sandbox: scripts/context_vnext.py), with the run's own usage. Either setting can rebuild either run (rebuild's
+`context`): a run rebuilt in the other setting is what that setting would have sent at the same session, the replies
+being the run's; vnext then reads each reply's input tokens scaled to its own request (dr_vnext.js "scaled").
+
+verify() compares every rebuilt request with the proxy's log: message count, image count, bytes, and the proxy's
+message-prefix count (same_messages: how many leading messages equal the previous request's, by hash). Standard
+library only (and Node for vnext).
 """
 from __future__ import annotations
 
@@ -30,9 +39,15 @@ import json
 import math
 import os
 import re
+import shutil
+import subprocess
+import sys
 from decimal import Decimal
 
 REPORT = "ora-async-pi.report"                    # pi_reports.js CUSTOM_TYPE
+HERE = os.path.dirname(os.path.abspath(__file__))
+VNEXT_JS = os.path.join(HERE, "dr_vnext.js")
+SETTINGS = ("baseline", "vnext")                  # pi_context.js, pi_context_vnext.js (agent_run_real.py --context)
 REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_text")
 TOOL_IMAGES_NOTE = "Attached image(s) from tool result:"
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
@@ -128,6 +143,22 @@ def first_request(run: str) -> dict:
         return json.loads(f.read())
 
 
+def _meta_pi(run: str) -> dict:
+    try:
+        with open(os.path.join(run, "meta.json")) as f:
+            return json.load(f).get("pi") or {}
+    except (OSError, ValueError):
+        return {}
+
+
+def context_setting(run: str) -> str:
+    """The run's context setting (meta.json pi.context.setting): "baseline" (pi_context.js) or "vnext"."""
+    setting = (_meta_pi(run).get("context") or {}).get("setting") or "baseline"
+    if setting not in SETTINGS:
+        raise ValueError(f"{run}: context setting {setting!r} is not one of {SETTINGS}")
+    return setting
+
+
 def retention_settings(run: str) -> tuple:
     """(prune_after, keep, keep_monitor) the run's pi_context.js had (meta.json pi.images; else its defaults)."""
     try:
@@ -177,7 +208,12 @@ def image_slots(messages: list) -> list:
         if not js:
             continue
         details = ((m.get("details") or {}).get("ora_async_pi") or {}) if isinstance(m.get("details"), dict) else {}
-        if m["role"] == "toolResult":
+        attached = details.get("images") if m["role"] == "toolResult" and isinstance(details.get("images"), list) \
+            else None
+        if attached is not None:                  # pi_views.js: the result's last images are the attached files
+            first = len(js) - len(attached)
+            paths = [call_path.get(m.get("toolCallId")) if n < first else attached[n - first] for n in range(len(js))]
+        elif m["role"] == "toolResult":
             paths = [call_path.get(m.get("toolCallId"))] * len(js)
         elif m["role"] == "custom" and m.get("customType") == REPORT and isinstance(details.get("images"), list):
             paths = details["images"]
@@ -226,6 +262,50 @@ class Retention:
                                               if s["path"] else "[image removed from the history]"}
         removed = sum(1 for n in self.removed if n < len(slots))
         return {"messages": out, "kept": len(slots) - removed, "removed": removed, "prune": prune}
+
+
+# ------------------------------------------------------------------------------------------------ pi_context_vnext.js
+def vnext_views(run: str, messages: list, first: dict, usage: str) -> list:
+    """For every request of the run, pi_context_vnext.js's view of the session (dr_vnext.js; its module docstring):
+    [{k, n_context, record, out, usage?}]. messages: agent_messages(run); usage: "recorded" or "scaled"."""
+    sys.path.insert(0, os.path.dirname(HERE))
+    import context_vnext                          # scripts/context_vnext.py: ORA's files, checked
+    root = context_vnext.root()
+    context_vnext.ora_files(root)
+    shape = _meta_pi(run).get("request_shape") or {}
+    lead = 0
+    while lead < len(messages) and messages[lead].get("role") == "system":
+        lead += 1
+    if any(m.get("role") == "system" for m in messages[lead:]):
+        raise ValueError(f"{run}: a system message after the first message")
+    node = shutil.which("node") or "/usr/bin/node"
+    request = {"ora_root": root, "scheme": os.path.join(root, context_vnext.SCHEME),
+               "context_window": int(shape.get("context_window") or 1048576),
+               "max_tokens": int(shape.get("max_tokens") or first.get("max_tokens") or 16384),
+               "messages": messages[lead:], "requests": [i - lead for i in assistant_indices(messages)],
+               "first_request": first, "usage": usage, "retention": list(retention_settings(run))}
+    p = subprocess.run([node, VNEXT_JS], input=json.dumps(request).encode(), capture_output=True, check=False)
+    if p.returncode != 0:
+        raise RuntimeError(f"dr_vnext.js failed: {p.stderr.decode(errors='replace')[-2000:]}")
+    return [json.loads(line) for line in p.stdout.decode().splitlines() if line.strip()]
+
+
+def vnext_messages(view: dict, messages: list) -> list:
+    """The messages a request of vnext_views sends, Pi's system message first, images put back from the session."""
+    lead = [m for m in messages if m.get("role") == "system"][:1]
+    rest = [m for m in messages if m.get("role") != "system"]
+    out = []
+    for entry in view["out"]:
+        if isinstance(entry, int):
+            out.append(rest[entry])
+            continue
+        m, o = entry["m"], entry["o"]
+        if isinstance(m.get("content"), list) and o is not None:
+            src = rest[o]["content"]
+            m = {**m, "content": [src[b["ref"]] if isinstance(b, dict) and b.get("type") == "image" and "ref" in b
+                                  else b for b in m["content"]]}
+        out.append(m)
+    return lead + out
 
 
 # ------------------------------------------------------------------------------------------------ Pi's conversion
@@ -357,26 +437,42 @@ def message_hashes(body: dict) -> list:
     return [hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest() for m in body.get("messages") or []]
 
 
-def rebuild(run: str, only: set | None = None):
+def rebuild(run: str, only: set | None = None, context: str | None = None, dumped: bool = True):
     """Yield (k, body or None, info) for every request k of the run, in order; body only for k in `only` (all when
-    None). The retention runs over every request, as Pi's did. info: the agent messages it was built from (n_context),
-    images kept and removed, the cutoff's move if this request made one, and (raw) the body's bytes as the model proxy
-    saved them when the run has them (--dump-requests), which are then used instead of a rebuilt body."""
+    None). context: the setting to rebuild in (SETTINGS; default the run's own). The retention runs over every request,
+    as Pi's did. info: the agent messages it was built from (n_context), images kept and removed, the cutoff's move if
+    this request made one (baseline), the extension's record (vnext: context, and usage when scaled), and (raw) the
+    body's bytes as the model proxy saved them when the run has them (--dump-requests) and is rebuilt in its own
+    setting with `dumped`, which are then used instead of a rebuilt body."""
     first = first_request(run)
     system = next((m.get("content") for m in first.get("messages") or [] if m.get("role") == "system"), "")
     messages = agent_messages(run)
-    retention = Retention(*retention_settings(run))
+    own = context_setting(run)
+    context = context or own
+    if context not in SETTINGS:
+        raise ValueError(f"context {context!r} is not one of {SETTINGS}")
+    retention = Retention(*retention_settings(run)) if context == "baseline" else None
+    views = vnext_views(run, messages, first, "recorded" if own == "vnext" else "scaled") \
+        if context == "vnext" else None
     for k, i in enumerate(assistant_indices(messages)):
-        r = retention.apply(messages[:i])
-        info = {"n_context": i, "images_kept": r["kept"], "images_removed": r["removed"], "prune": r["prune"]}
+        if retention is not None:
+            r = retention.apply(messages[:i])
+            msgs = r["messages"]
+            info = {"n_context": i, "images_kept": r["kept"], "images_removed": r["removed"], "prune": r["prune"]}
+        else:
+            v = views[k]
+            msgs = vnext_messages(v, messages[:i])
+            info = {"n_context": i, "images_kept": v["record"]["images_kept"],
+                    "images_removed": v["record"]["images_removed"], "prune": None,
+                    "context": v["record"]["context"], **({"usage": v["usage"]} if "usage" in v else {})}
         body = None
         if only is None or k in only:
-            raw = dumped_body(run, k)
+            raw = dumped_body(run, k) if dumped and context == own else None
             if raw is not None:                       # saved as sent (--dump-requests): no reconstruction
                 body, info["raw"] = json.loads(raw), raw
             else:
                 body = dict(first)
-                body["messages"] = convert_messages(convert_to_llm(r["messages"]), system)
+                body["messages"] = convert_messages(convert_to_llm(msgs), system)
         yield k, body, info
 
 
@@ -404,18 +500,21 @@ def dumped_body(run: str, k: int) -> bytes | None:
     return re.sub(rb"data:([A-Za-z0-9.+/-]+);sha256,([0-9a-f]{64})", put_back, raw)
 
 
-def verify(run: str) -> dict:
+def verify(run: str, rebuilt: bool = False) -> dict:
     """Every rebuilt request against the proxy's log: {requests, recorded, exact, rows: [...]}. A row is exact when
     message count, image count, bytes and the message-prefix count all match; the first request is also compared byte
-    for byte with pi/first-request.json."""
+    for byte with pi/first-request.json. rebuilt: every body is rebuilt from the session even where the run saved it
+    (--dump-requests), and a saved body must then equal the rebuilt one byte for byte (row "dumped": True, False, or
+    None where none was saved)."""
     recs = chat_records(run)
     rows, exact, previous = [], 0, []
     with open(os.path.join(run, "pi", "first-request.json"), "rb") as f:
         first_raw = f.read()
-    for k, body, info in rebuild(run):
+    for k, body, info in rebuild(run, dumped=not rebuilt):
         raw = body_bytes(body)
         if info.get("raw") is not None and raw != info["raw"]:
             raise AssertionError(f"request {k}: the saved body does not serialise back to itself")
+        saved = dumped_body(run, k) if rebuilt else None
         hashes = message_hashes(body)
         same = next((n for n, (x, y) in enumerate(zip(previous, hashes)) if x != y), min(len(previous), len(hashes)))
         previous = hashes or previous
@@ -423,9 +522,11 @@ def verify(run: str) -> dict:
         row = {"k": k, "messages": len(body["messages"]), "images": image_count(body), "bytes": len(raw),
                "same_messages": same, "rec_messages": rec.get("messages"), "rec_images": rec.get("images"),
                "rec_bytes": rec.get("req_bytes"), "rec_same_messages": rec.get("same_messages"),
-               "status": rec.get("status"), "prune": info["prune"]}
+               "status": rec.get("status"), "prune": info["prune"],
+               "dumped": None if saved is None else saved == raw}
         row["exact"] = bool(rec) and (row["messages"], row["images"], row["bytes"], row["same_messages"]) == \
-            (rec.get("messages"), rec.get("images"), rec.get("req_bytes"), rec.get("same_messages"))
+            (rec.get("messages"), rec.get("images"), rec.get("req_bytes"), rec.get("same_messages")) \
+            and row["dumped"] is not False
         if k == 0:
             row["exact"] = row["exact"] and raw == first_raw
         exact += row["exact"]

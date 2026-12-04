@@ -9,6 +9,7 @@ identical states, where live runs differ in everything at once.
     python scripts/decision_replay.py replay states.json --variant b200_dsk1017_low_16k -n 3 \
         --variant b200_dsk1017_low_16k:playbook=true -n 3 --out samples.jsonl [--budget cliproxy_gpt6_astra_low_16k=80]
     python scripts/decision_replay.py table samples.jsonl
+    python scripts/decision_replay.py context RUN [RUN ...] [--setting baseline --setting vnext] [--out F]
 
 How a request is rebuilt, and what verify checks: scripts/decision/dr_requests.py. The states and the classes of a
 response (from its first tool call): scripts/decision/dr_points.py. The variants (a Pi profile of
@@ -27,6 +28,11 @@ replay: per endpoint at most --parallel requests in flight (2), a failed request
 (variant, run, k, state, history, source model, recorded class, the reply's first tool call and its class, latency,
 tokens); a rerun with the same --out skips the samples already there. The bodies sent are kept (gzip) next to --out.
 Keys are read from the profiles' key files and are never printed or written.
+
+context: what each request of a run carries under each context setting (pi_context.js, or --context vnext's ORA
+Context vNext), rebuilt from the run's session with no model: bytes, estimated tokens, the previous request's prefix
+kept or not, the uncached part, and what changed the requests (scripts/decision/dr_context.py). verify --rebuilt
+rebuilds every request even where the run saved its body, and compares the two byte for byte.
 """
 from __future__ import annotations
 
@@ -45,6 +51,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(HERE, "decision"), HERE]
+import dr_context as C                                     # noqa: E402
 import dr_points as D                                      # noqa: E402
 import dr_requests as R                                    # noqa: E402
 import dr_variants as V                                    # noqa: E402
@@ -54,19 +61,49 @@ TIMEOUT_S = 600.0
 
 
 # ------------------------------------------------------------------------------------------------ verify, points
-def cmd_verify(runs: list) -> int:
+def cmd_verify(runs: list, rebuilt: bool = False) -> int:
     total = exact = 0
     for run in runs:
-        v = R.verify(run)
+        v = R.verify(run, rebuilt=rebuilt)
         total, exact = total + v["requests"], exact + v["exact"]
         bad = [r for r in v["rows"] if not r["exact"]]
         print(f"{v['run']}: {v['exact']}/{v['requests']} exact (proxy log: {v['recorded']} requests)"
               + (f"; prunes at {[r['k'] for r in v['rows'] if r['prune']]}" if any(r['prune'] for r in v['rows']) else ""))
         for r in bad[:10]:
             print("   mismatch", {k: r[k] for k in ("k", "messages", "rec_messages", "images", "rec_images", "bytes",
-                                                    "rec_bytes", "same_messages", "rec_same_messages")})
+                                                    "rec_bytes", "same_messages", "rec_same_messages", "dumped")})
     print(f"total: {exact}/{total} requests rebuilt exactly")
     return 0 if exact == total else 1
+
+
+def cmd_context(runs: list, settings: list, out: str | None) -> int:
+    f = open(out, "w") if out else None
+    for run in runs:
+        name = os.path.basename(os.path.normpath(run))
+        for setting in settings:
+            rows = C.requests(run, setting)
+            s = C.summary(rows)
+            own = " (the run's own)" if setting == R.context_setting(run) else ""
+            print(f"\n{name}, {setting}{own}: {s['requests']} requests")
+            print("   k      bytes  est_tok  msgs img  prefix        uncached_B  unc_tok  change")
+            for r in rows:
+                prefix = "-" if r["kept"] is None else ("kept" if r["kept"] else f"{r['same']} of prev")
+                change = (f"prune {r['prune']['images']} images, {r['prune']['removed']} removed" if "prune" in r else
+                          f"{r['event']['kind']} exchanges {r['event']['exchanges']}" if "event" in r else "")
+                print(f"  {r['k']:3d} {r['bytes']:10d} {r['est_tokens']:8d} {r['messages']:5d} {r['images']:3d}  "
+                      f"{prefix:12s} {r['uncached_bytes']:10d} {r['uncached_est_tokens']:8d}  {change}")
+            print(f"  total: {s['bytes']} bytes sent (max {s['max_bytes']}), {s['est_tokens']} est. tokens; "
+                  f"prefix broken at {s['prefix_breaks']}; uncached {s['uncached_bytes']} bytes, "
+                  f"{s['uncached_est_tokens']} est. tokens"
+                  + (f"; recorded: {s['rec_prompt']} prompt tokens, {s['rec_uncached']} uncached" if "rec_prompt" in s
+                     else ""))
+            if f:
+                for r in rows:
+                    f.write(json.dumps({"run": name, "setting": setting, **r}) + "\n")
+                f.write(json.dumps({"run": name, "setting": setting, "summary": s}) + "\n")
+    if f:
+        f.close()
+    return 0
 
 
 def public(p: dict) -> dict:
@@ -491,6 +528,11 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("verify")
     p.add_argument("runs", nargs="+")
+    p.add_argument("--rebuilt", action="store_true", help="rebuild saved bodies too, and compare them byte for byte")
+    p = sub.add_parser("context")
+    p.add_argument("runs", nargs="+")
+    p.add_argument("--setting", action="append", choices=R.SETTINGS, help="default: both")
+    p.add_argument("--out")
     p = sub.add_parser("points")
     p.add_argument("runs", nargs="+")
     p.add_argument("--out")
@@ -512,7 +554,9 @@ def main(argv=None) -> int:
     p.add_argument("samples")
     a = ap.parse_args(argv)
     if a.cmd == "verify":
-        return cmd_verify(a.runs)
+        return cmd_verify(a.runs, a.rebuilt)
+    if a.cmd == "context":
+        return cmd_context(a.runs, a.setting or list(R.SETTINGS), a.out)
     if a.cmd == "points":
         return cmd_points(a.runs, a.out)
     if a.cmd == "select":
