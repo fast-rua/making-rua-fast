@@ -256,8 +256,8 @@ and `kernel.actions()` lists them.
 
 ```python
 def grasp(r):
-    r.gripper("left", .07); r.move(A, ee="left", duration=3); r.move(G, ee="left", line=True, duration=3)
-    r.gripper("left", w - 0.003, speed=0.02, force=30); r.move(L, ee="left", line=True, duration=3)   # w: its width
+    r.gripper("left", .07); r.move(A, ee="left"); r.move(G, ee="left", line=True)
+    r.gripper("left", w - 0.003, speed=0.02, force=30); r.move(L, ee="left", line=True)   # w: its width
 kernel.start(grasp)               # returns at once; next call: kernel.action().stop(), or .wait(): its output is the look
 ```
 
@@ -291,7 +291,7 @@ prints `[push N] ...` into the output instead.
 
 ```python
 def descend(r):
-    h = r.move(G, ee="left", line=True, duration=4, wait=False)
+    h = r.move(G, ee="left", line=True, wait=False)
     while not h.done:
         if r.state().ee["left"].T[2, 3] < rim_z + 0.05:
             kernel.push("5 cm above the rim", cameras=True)   # the arm keeps moving
@@ -347,7 +347,7 @@ nothing or (simulation) contact changes (`lines="all"`: every tick; `"none"`: ne
 from robot import watch, when
 with watch.watch(r, every=0.25, check=lambda st, fr: "closed on nothing" if st.grippers["left"]["width"] < 0.004
                  else None):
-    r.move(T_lift, ee="left", duration=3.0, until=when.signal("watch") > 0)
+    r.move(T_lift, ee="left", until=when.signal("watch") > 0)
 ```
 
 ## Using libraries

@@ -235,12 +235,9 @@ def VISION_AGENTS_MD(sim: str | None) -> list:
         (f"Its manual is `{code}/docs/VISION.md`.", f"Its manual, `{code}/docs/VISION.md`, is copied at the end of this\n"
          "  file."),
         ("(`MANUAL.md` is the robot manual, copied below; `VISION.md` the vision\n  manual)",
-         ("(`MANUAL.md` is the robot manual and `VISION.md` the vision manual; both are copied below).\n" if sim else
+         ("(`MANUAL.md` is the robot manual and `VISION.md` the vision manual; both are copied below)" if sim else
           "(`REAL_CELL.md` describes this cell, `MANUAL.md` the robot and `VISION.md` the vision tools; all three are\n"
-          "  copied below).\n") +
-         f"- **Before you start,** read all of the code in `{code}`, every file in `robot/`, `robotd/core/` and\n"
-         "  `vision/`: the descriptions below summarise it, and the code says exactly what each call does and what it\n"
-         "  gives back"),
+          "  copied below)")),
         ("your programs can connect only to the robot socket and the vision socket.",
          "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
          "`r.cameras()`) and the vision socket."),
@@ -551,8 +548,8 @@ checks on a motion costs as much as one that acts. So look while the arms move, 
   the call draws your plan picture, which comes back with the call.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.start(grasp)
   review('left', [A, G])          # your plan picture (a helper of yours, or viz), drawn while the arm starts
   ```
@@ -592,8 +589,8 @@ one's start are one moment, with no step of yours in between. You work the whole
   last one queued before it ends. `kernel.queue([f, g])` queues several in order. At most three wait.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.queue(grasp)
   ```
 - **Messages come to you without a step of yours.** Each is the state of things now; it reaches your running turn at
@@ -646,8 +643,8 @@ instead:
   the call draws your plan picture, which comes back with the call.
   ```python
   def grasp(r):
-      r.gripper('left', .07); r.move(A, ee='left', duration=3); r.move(G, ee='left', line=True, duration=3)
-      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True, duration=3)   # w: its width
+      r.gripper('left', .07); r.move(A, ee='left'); r.move(G, ee='left', line=True)
+      r.gripper('left', w - 0.003, speed=0.02, force=30); r.move(L, ee='left', line=True)   # w: its width
   kernel.start(grasp)
   review('left', [A, G])          # your plan picture (a helper of yours, or viz), drawn while the arm starts
   ```
@@ -679,7 +676,7 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
               playbook: bool = False, pi: bool = False, attach_views: int = 0,
               vision: bool = False, discipline: bool = False, codex_rules: bool = False,
-              task_in_prompt: bool = False) -> str:
+              task_in_prompt: bool = False, interactive: bool = False) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -695,7 +692,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
 
     vision (--vision): the template's vision spans kept, their lines fitted to this cell's (VISION_AGENTS_MD), and
     docs/VISION.md after the robot manual; without it AGENTS.md is as it was before vision existed
-    (tests/test_agents_md.py)."""
+    (tests/test_agents_md.py). interactive (--interactive, scripts/play_shell_game.py): the Ending bullet says an
+    operator answers, in place of "Nobody answers questions"."""
 
     clock = sim or "realtime"
     text = ar.render_agents_md(instruction, vision, wall_h, started, None, clock, memory, pi=pi,
@@ -736,10 +734,8 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
              "- **No GPU.**"),
             *(VISION_AGENTS_MD(sim) if vision else (
                 ("(`MANUAL.md` is the robot manual, copied below)",
-                 ("(`MANUAL.md` is the robot manual, copied below).\n" if sim else
-                  "(`REAL_CELL.md` describes this cell and `MANUAL.md` the robot; both are copied below).\n") +
-                 "- **Before you start,** read all of the code in `/opt/robot-api`, every file in `robot/` and `robotd/core/`:\n"
-                 "  the descriptions below summarise it, and the code says exactly what each call does and what it gives back"),
+                 ("(`MANUAL.md` is the robot manual, copied below)" if sim else
+                  "(`REAL_CELL.md` describes this cell and `MANUAL.md` the robot; both are copied below)")),
                 ("your programs can connect only to the robot socket.",
                  "your programs can connect only to the robot's two sockets (the driver, and the cameras\n  behind "
                  "`r.cameras()`)."),))):
@@ -755,6 +751,14 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
             assert text.count(old) == 1, old
             text = text.replace(old, new.replace("{n}", str(attach_views)))
         assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
+    if interactive:
+        old_end = "Nobody answers questions during the episode, and no success signal comes back."
+        assert old_end in text, old_end
+        text = text.replace(
+            old_end,
+            "This is an interactive session with a human operator: you may reply to the operator\n  and wait for "
+            "their next message (do NOT call `r.finish()` until the entire multi-turn interaction is complete).",
+        )
     if discipline:                                       # Pi: the general discipline, before everything else
         text = open(DISCIPLINE_MD).read() + text
     if codex_rules:                                      # Pi: Codex's general rules, before everything else
@@ -1657,6 +1661,8 @@ def main():
                     "(REAL_WORK, as on 2026-11-05) before the cell's description; by default the prompt is facts only")
     ap.add_argument("--linger-s", type=float, default=60.0,
                     help="steering: after the agent's last turn, seconds to wait for an operator message")
+    ap.add_argument("--interactive", action="store_true",
+                    help="interactive multi-turn session: tells the agent a human operator will reply")
     ap.add_argument("--release-park", action="store_true",
                     help="release an operator park before the episode (an unattended series: each episode ends parked)")
     ap.add_argument("--keep-park", action="store_true",
@@ -1716,8 +1722,8 @@ def main():
                          "vision.segment and vision.grasps, the models' answers as numpy, passed through by "
                          "scripts/vision_proxy.py outside the sandbox")
     ap.add_argument("--vision-services", default=os.environ.get("VISION_SERVICES"),
-                    help="--vision: the services' URLs, sam3=URL,contact_graspnet=URL (default $VISION_SERVICES, else "
-                         "scripts/vision_proxy.py's DEFAULT_SERVICES)")
+                    help="--vision: the services' URLs, sam3=URL,contact_graspnet=URL[,robotrack=URL] (default "
+                         "$VISION_SERVICES, else scripts/vision_proxy.py's DEFAULT_SERVICES)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1782,7 +1788,7 @@ def main():
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                         playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
                               discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules,
-                              task_in_prompt=a.task_in_prompt))
+                              task_in_prompt=a.task_in_prompt, interactive=a.interactive))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1927,6 +1933,7 @@ def main():
                          "record": "camerad-sim"} if getattr(sim_proc, "camerad", None) is not None else
                         {"sim": False, "addr": cam_addr} if a.sim else {"addr": cam_addr}),
             "robotd": {"addr": a.robot, "record": record, "requests_offset": req_offset, "camera_addr": cam_addr,
+                       **({"control_addr": f"unix:{sim_ctl}/ctl/control.sock"} if sim_ctl else {}),
                        "health_start": r._call("health").get("loop"), **robotd_dev(r, a.robot, sim_proc)},
             "client_tree": {"repo": tree_sha(ROOT, ["robot", "docs", *(["vision"] if a.vision else [])]),
                             "sandbox_copy": tree_sha(code, ["robot", "robotd", "docs",
@@ -1992,7 +1999,7 @@ def main():
                             attach_views=attach_views, vision=a.vision)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
-        wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
+        wcams = [c for c in (*WITNESS_CAMERAS, "canvas_cam") if c in have] or have[:2]
         witness = Witness(a.robot, os.path.join(run, "witness"), a.witness_s, cameras=wcams)
         witness.start()
         if not a.no_video:                               # stops itself once meta.json says done (or on SIGTERM)
@@ -2013,7 +2020,7 @@ def main():
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
                               playbook=a.playbook, pi=pi, attach_views=attach_views, vision=a.vision,
                               discipline=pi and a.pi_discipline, codex_rules=pi and a.pi_codex_rules,
-                              task_in_prompt=a.task_in_prompt))
+                              task_in_prompt=a.task_in_prompt, interactive=a.interactive))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md")),
                              "discipline": ({"file": os.path.relpath(DISCIPLINE_MD, ROOT), "sha256": hashlib.sha256(
@@ -2021,9 +2028,16 @@ def main():
                              "codex_rules": ({"file": os.path.relpath(CODEX_RULES_MD, ROOT), "sha256": hashlib.sha256(
                                  open(CODEX_RULES_MD, "rb").read()).hexdigest()} if pi and a.pi_codex_rules else None),
                              "task_in_prompt": a.task_in_prompt}
+        ws_staged = ["AGENTS.md"]
+        if a.sim:
+            for rel, src in task.files_for(a.seed).items():
+                dst = os.path.join(ws, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+                ws_staged.append(rel)
         for gd in (None, history):
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
-            ar.git(ws, "add", "AGENTS.md", git_dir=gd)
+            ar.git(ws, "add", *ws_staged, git_dir=gd)
             ar.git(ws, "commit", "-q", "-m", "episode start", git_dir=gd)
         meta.update(state="running", agent_started_utc=ar.utc(t_agent), agent_started_wall=round(t_agent, 3))
         ar.write_json(meta_path, meta)

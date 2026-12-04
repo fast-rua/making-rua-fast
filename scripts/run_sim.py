@@ -33,9 +33,19 @@ def main():
                 raise SystemExit("driver did not start")
             time.sleep(0.1)
         t0 = time.time()
+        # Stage any task workspace files (e.g. RoboPaint target.png) into run_dir so scripted policies can read them
+        sys.path.insert(0, ROOT)
+        import tasks as _tasks
+        for rel, src in _tasks.get(a.scene).files_for(a.seed).items():
+            dst = os.path.join(run_dir, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if not os.path.exists(dst):
+                import shutil
+                shutil.copy2(src, dst)
         # the policy's output goes to the terminal and to policy.log in the run directory (the run viewer shows it)
         with open(os.path.join(run_dir, "policy.log"), "w") as log:
-            pol = subprocess.Popen([sys.executable, a.policy], env=dict(env, ROBOT_ADDR=f"unix:{sock}"), cwd=ROOT,
+            pol = subprocess.Popen([sys.executable, a.policy],
+                                   env=dict(env, ROBOT_ADDR=f"unix:{sock}", ROBOT_RUN_DIR=run_dir), cwd=ROOT,
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             timer = threading.Timer(a.timeout, pol.kill)
             timer.start()

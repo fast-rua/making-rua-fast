@@ -24,10 +24,19 @@ class Task:
                                                 #   after it), and the check at the end gets no settling
     realtime: bool = False                      # episodes run the simulation on the wall clock by default (a dynamic
                                                 #   task: in lockstep a program could stop a ball in mid-air)
+    workspace_files: Callable | dict | None = None  # files copied into the agent's workspace before the episode
+                                                #   ({relative_path: host_source_path} or () -> dict)
 
     def instruction_for(self, seed: int | None = None) -> str | None:
         """What the agent is told for this seed (a scene left without a seed builds seed 0)."""
         return self.text(0 if seed is None else seed) if self.text else self.instruction
+
+    def files_for(self, seed: int | None = None) -> dict[str, str]:
+        """Workspace files {rel_path: src_path} staged into the sandbox before the episode."""
+        del seed
+        if self.workspace_files is None:
+            return {}
+        return dict(self.workspace_files() if callable(self.workspace_files) else self.workspace_files)
 
 
 def all_tasks() -> dict:

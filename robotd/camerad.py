@@ -136,12 +136,13 @@ class SimCameras:
         if not task.get("name"):
             raise RuntimeError(f"robotd at {state_addr} did not say how its scene was built (camera_scene: {scene})")
         _, cfg = sim_scene(task["name"], task.get("seed"), task.get("args"))
-        self.backend = MujocoYamBackend(cfg)
+        self.backend = MujocoYamBackend(cfg, paint=False)
         if self.backend.render_fingerprint() != scene["fingerprint"]:
             raise RuntimeError(f"this build of {task} renders a different scene from robotd's (fingerprint "
                                f"{self.backend.render_fingerprint()} here, {scene['fingerprint']} in robotd)")
         self.task, self.lockstep = task, bool(scene["lockstep"])
-        self.serials = {n: "sim" for n in S.CAMERA_NAMES}       # the names, as the real rig's are its serials
+        self.serials = {n: "sim" for n in S.camera_names(cfg)}   # the names, as the real rig's are its serials
+        self._paint_version = -1
         self.backend.warm_up()                                   # the EGL context, before any client asks
 
     def _control(self, req: dict) -> dict:
@@ -165,7 +166,13 @@ class SimCameras:
             return rep["result"]
 
     def state(self) -> dict:
-        return self._control({"op": "camera_state"})
+        st = self._control({"op": "camera_state"})
+        pv = st.get("paint_version")
+        if pv is not None and int(pv) != self._paint_version:
+            tex = self._control({"op": "camera_textures"})
+            self.backend.apply_paint_textures(tex)
+            self._paint_version = int(tex.get("version", pv))
+        return st
 
     def grab(self, names=None, depth: bool = True) -> dict:
         names = list(names or self.serials)

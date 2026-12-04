@@ -1,7 +1,8 @@
 # Vision manual
 
-`import vision`: SAM3 (masks in an image, from a description or from pixels) and Contact-GraspNet (grasps of a masked
-target) on a `Frame` from `r.cameras()`. They run outside this sandbox, on GPUs on another machine. Each call returns
+`import vision`: SAM3 (masks in an image, from a description or from pixels), Contact-GraspNet (grasps of a masked
+target) and RoboTracker (2D point tracks across a sequence of RGB frames) on `Frame`s from
+`r.cameras()`. They run outside this sandbox, on GPUs on another machine. Each call returns
 the model's answer as numpy, as the model gave it: nothing is filtered, reordered, moved to another frame or kept
 between calls. `vision/geometry.py` relates the answers to the frame and the robot, as constants and short numpy
 functions. Any thread may call, `kernel.queue(fn)` actions included; calls to one model run one at a time, to
@@ -44,6 +45,31 @@ Contact-GraspNet on points in `frame`'s camera frame.
   `T @ np.diag([-1, -1, 1, 1])` is the same grasp with the jaws swapped.
 - Not checked: reach, collisions, which arm, this gripper's opening (0–0.094 m).
 - Measured: 0.4 s with one 640×480 camera's points (307200), 0.53 s with two cameras' (614400).
+
+## `vision.track(frames, points_uv, query_frames=None)` → `Tracks(tracks, visibility, confidence, info)`
+
+RoboTracker dense 2D point tracking across a sequence of RGB frames: keeps object identity through swaps, fast motion,
+partial occlusion, deformable motion or grasps (e.g., following identical objects or checking whether a grasped object
+moved with the gripper instead of slipping).
+
+```python
+tr = vision.track(frames, [(u0, v0), (u1, v1)], query_frames=0)   # tracks: T x N x 2 [u, v], visibility: T x N
+end_uv = tr.tracks[-1]                                            # final [u, v] of each tracked point
+```
+
+- `frames`: an MP4 file path (preferred for long clips: ~1–2 MB sent directly with no re-encoding, e.g. from
+  `ffmpeg` or `/var/record/cameras/<cam>.mp4`), a sequence of `Frame` objects (each with `.rgb`), a sequence of
+  H×W×3 uint8 RGB arrays, or one T×H×W×3 uint8 array, with `2 <= T <= 540` and identical frame sizes. Send
+  consecutive frames without subsampling for fast motions (skipping frames causes tracks to jump between identical
+  objects).
+- `points_uv`: N×2 `[u, v]` pixel coordinates (`1 <= N <= 256`). `query_frames`: one frame index (default `0`) or a
+  length-N sequence of frame indices in `[0, T - 1]` (at most 8 distinct query frames).
+- `tracks`: T×N×2 float64 `[u, v]` pixel coordinates per frame and query point. `visibility`: T×N float64 (`0..1`;
+  `>= 0.6` is visible; `0.0` before a point's query frame). `confidence`: `None` (reserved). `info`: `frame_indices`,
+  `image_size`, `inference_size`, `visible_threshold`.
+- 2D pixels only: lift a tracked pixel to 3D with that frame's depth (`frame.points` or `camera_points`).
+- Measured (640×480 on B200): ~5–6 ms/frame (48 frames ~0.21 s, 128 frames ~0.61 s, 540 frames ~3.2 s; first call for
+  a new frame count pays 1–5 s cuDNN warmup).
 
 ## `vision/geometry.py`
 

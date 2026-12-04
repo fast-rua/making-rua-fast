@@ -20,8 +20,10 @@
   reachable, whatever the sandbox settings say.
 - **The robot:** `import robot; r = robot.connect()` connects through `$ROBOT_ADDR` (`{robot_addr}`). Every file
   `r.description` names (URDFs, the MJCF and their meshes) is readable.
-[[- **Vision:** `import vision; v = vision.connect()` connects through `$VISION_ADDR` (`{vision_addr}`) to perception
-  models running on a GPU in another process. Its manual is `{code}/docs/VISION.md`.
+[[- **Vision:** `import vision` (`vision.ground` / `vision.segment` via SAM3, `vision.grasps` via Contact-GraspNet,
+  `vision.track` via RoboTracker for 2D point tracking across video frames) connects through `$VISION_ADDR`
+  (`{vision_addr}`) to perception models running on a GPU in another process.
+  Its manual is `{code}/docs/VISION.md`.
 ]]- **Code:** `{code}`, read-only: `robot/` (the robot client), `robotd/core/` (the driver's control core)[[,
   `vision/` (the vision client)]] and `docs/` (`MANUAL.md` is the robot manual, copied below[[; `VISION.md` the vision
   manual]]).{examples}

@@ -34,7 +34,8 @@ class MujocoYamBackend(Backend):
     arm_force_trusted = True        # ~0.5 N from the joint torques of an exact model
     gripper_empty_width_m = 0.0     # closed on nothing the jaws meet
 
-    def __init__(self, cfg: S.SceneConfig | None = None, initial_q: dict | None = None, realtime: bool = False):
+    def __init__(self, cfg: S.SceneConfig | None = None, initial_q: dict | None = None, realtime: bool = False,
+                 paint: bool = True):
         self.cfg = cfg or S.SceneConfig()
         self.model, self.data = S.build(self.cfg)
         m = self.model
@@ -161,6 +162,22 @@ class MujocoYamBackend(Backend):
         self._next_tick = None
         # what the model behind the driver's force estimate needs beyond the kinematic model: the scene's own values
         self.dynamics = {"armature": list(S.ARMATURE), "coulomb": [0.02] * 6, "viscous": [0.05] * 6}
+        # RoboPaint: virtual brush sampled at 100 Hz (every 5 steps at dt=2 ms), live sheet textures + tuft colour
+        self._sheet_tex_ids = {sh.name: m.texture(f"sheet_{sh.name}_tex").id for sh in self.cfg.sheets}
+        self._tuft_geom_id = (m.geom(f"robopaint_tuft_{self.cfg.arm_tools[0].arm}").id
+                              if self.cfg.arm_tools else None)
+        self._dry_tuft_rgb = (tuple(self.cfg.arm_tools[0].tuft_rgba[:3])
+                              if self.cfg.arm_tools else (0.86, 0.80, 0.68))
+        self._paint_tip_site = (m.site(self.cfg.arm_tools[0].tip_site).id
+                                if self.cfg.arm_tools else None)
+        self._paint_substeps = max(1, int(round(0.01 / m.opt.timestep)))
+        self._paint_step_count = 0
+        self.painter = (self.cfg.painter_factory(self.cfg)
+                        if (paint and self.cfg.painter_factory is not None) else None)
+        self._uploaded_paint_version = -1
+        self._remote_paint: dict | None = None
+        if self.cfg.sheets or self.cfg.arm_tools:
+            self.render_fingerprint()                    # freeze initial fingerprint before any dynamic tuft update
 
     # ---------------------------------------------------------------- control
     def read(self) -> Measured:
@@ -207,6 +224,13 @@ class MujocoYamBackend(Backend):
                 if self.cfg.wind:
                     self._blow()
                 mujoco.mj_step(m, d)
+                if self.painter is not None and self._paint_tip_site is not None:
+                    self._paint_step_count += 1
+                    if self._paint_step_count % self._paint_substeps == 0:
+                        self.painter.sample(
+                            d.site_xpos[self._paint_tip_site],
+                            d.site_xmat[self._paint_tip_site].reshape(3, 3),
+                        )
                 if self.holds:
                     self._let_go()
                 self._touch = {}                       # each object's contacts this step, computed once
@@ -494,7 +518,7 @@ class MujocoYamBackend(Backend):
         return self._kin_model
 
     def cameras(self, names=None, depth: bool = True) -> dict:
-        names = list(names or S.CAMERA_NAMES)
+        names = list(names or S.camera_names(self.cfg))
         return self._on_render_thread(self._render_cameras, names, depth)
 
     def _on_render_thread(self, fn, *args):
@@ -531,9 +555,81 @@ class MujocoYamBackend(Backend):
             self._opt.sitegroup[:] = 0                     # sites are markers, not things a camera sees
             # one renderer (one EGL context) for colour and depth: two contexts in one process gave intermittent
             # garbage frames. It is as large as the largest camera; each camera renders into a window of its own size
-            sizes = [S.camera_size(self.cfg, n) for n in S.CAMERA_NAMES]
+            sizes = [S.camera_size(self.cfg, n) for n in S.camera_names(self.cfg)]
             self._renderer = mujoco.Renderer(self.model, max(h for _, h in sizes), max(w for w, _ in sizes))
         return self._renderer
+
+    def _sync_paint_visuals(self, rend) -> None:
+        """Upload changed RoboPaint sheet rasters and brush-tuft colour to MuJoCo's GPU context (render thread only)."""
+        if not self._sheet_tex_ids:
+            return
+        sheets_rgb: dict[str, np.ndarray] | None = None
+        tuft_rgb = None
+        if self.painter is not None:
+            with self.lock:
+                ver = int(self.painter.version)
+                if ver == self._uploaded_paint_version:
+                    return
+                sheets_rgb = {name: self.painter.display_u8(name) for name in self._sheet_tex_ids}
+                tuft_rgb = self.painter.brush_rgb()
+            target_ver = ver
+        elif self._remote_paint is not None:
+            with self.lock:
+                rp = self._remote_paint
+                target_ver = int(rp["version"])
+                if target_ver == self._uploaded_paint_version:
+                    return
+                sheets_rgb = dict(rp["sheets"])
+                tuft_rgb = rp["tuft_rgb"]
+        else:
+            return
+        m = self.model
+        for name, rgb in sheets_rgb.items():
+            tid = self._sheet_tex_ids.get(name)
+            if tid is None:
+                continue
+            adr = int(m.tex_adr[tid])
+            h, w, nc = int(m.tex_height[tid]), int(m.tex_width[tid]), int(m.tex_nchannel[tid])
+            flat = np.ascontiguousarray(rgb, dtype=np.uint8).reshape(-1)
+            if flat.size == h * w * nc:
+                m.tex_data[adr : adr + flat.size] = flat
+                mujoco.mjr_uploadTexture(m, rend._mjr_context, tid)
+        if self._tuft_geom_id is not None:
+            c = self._dry_tuft_rgb if tuft_rgb is None else tuft_rgb
+            m.geom_rgba[self._tuft_geom_id, :3] = np.asarray(c, dtype=np.float32)
+        self._uploaded_paint_version = target_ver
+
+    def paint_textures(self) -> dict:
+        """Control socket only (camerad --sim): current painted sheet PNGs (base64) and tuft RGB."""
+        import base64
+        import io
+        from PIL import Image
+        if self.painter is None:
+            return {"version": 0, "sheets": {}, "tuft_rgb": None}
+        with self.lock:
+            ver = int(self.painter.version)
+            raw = {name: self.painter.display_u8(name) for name in self._sheet_tex_ids}
+            tuft = self.painter.brush_rgb()
+        sheets_png = {}
+        for name, img in raw.items():
+            buf = io.BytesIO()
+            Image.fromarray(img).save(buf, format="PNG", compress_level=1)
+            sheets_png[name] = base64.b64encode(buf.getvalue()).decode("ascii")
+        return {"version": ver, "sheets": sheets_png,
+                "tuft_rgb": None if tuft is None else [float(v) for v in tuft]}
+
+    def apply_paint_textures(self, payload: dict) -> None:
+        """camerad --sim: stage sheet images received over the control socket for upload on the render thread."""
+        import base64
+        import io
+        from PIL import Image
+        sheets = {}
+        for name, data in (payload.get("sheets") or {}).items():
+            raw = base64.b64decode(data) if isinstance(data, str) else data
+            sheets[name] = np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"), dtype=np.uint8)
+        with self.lock:
+            self._remote_paint = {"version": int(payload.get("version", 0)),
+                                  "sheets": sheets, "tuft_rgb": payload.get("tuft_rgb")}
 
     @staticmethod
     def _viewport(rend, width: int, height: int) -> None:
@@ -547,6 +643,7 @@ class MujocoYamBackend(Backend):
     def _render_cameras(self, names, depth):
         m, d = self.model, self.data
         rend = self._rend()
+        self._sync_paint_visuals(rend)
         out = {}
         for name in names:
             cid = m.camera(name).id
@@ -584,7 +681,8 @@ class MujocoYamBackend(Backend):
             d = self.data
             return {"t": float(d.time), "qpos": d.qpos.tolist(),
                     **({"mocap_pos": d.mocap_pos.tolist(), "mocap_quat": d.mocap_quat.tolist()} if self.model.nmocap
-                       else {})}
+                       else {}),
+                    **({"paint_version": int(self.painter.version)} if self.painter is not None else {})}
 
     def set_camera_state(self, s: dict) -> None:
         """Pose this (camera-only) model from camera_state(): the configuration, then everything a render reads
@@ -611,7 +709,7 @@ class MujocoYamBackend(Backend):
         """camerad --sim: the cameras rendered for a state robotd sent (camera_state), exactly as cameras() renders the
         live one (the same thread, renderer and code). state may be a function that fetches it: it is then called on the
         render thread just before the render, so the frames are as new as they can be."""
-        names = list(names or S.CAMERA_NAMES)
+        names = list(names or S.camera_names(self.cfg))
         return self._on_render_thread(self._render_state, state, names, depth)
 
     def _render_state(self, state, names, depth):
@@ -644,6 +742,7 @@ class MujocoYamBackend(Backend):
 
     def _render_free(self, lookat, distance, azimuth, elevation) -> dict:
         rend = self._rend()
+        self._sync_paint_visuals(rend)
         self._viewport(rend, self.cfg.camera_width, self.cfg.camera_height)
         cam = mujoco.MjvCamera()
         cam.lookat[:] = lookat
@@ -719,14 +818,27 @@ class MujocoYamBackend(Backend):
                                   for n, c in S.FIXED_CAMERAS.items()}}
 
     def set_object_pose(self, name: str, pos, quat=(1, 0, 0, 0), vel=None) -> None:
+        with self.lock:
+            self._set_object_pose_unlocked(name, pos, quat, vel)
+            mujoco.mj_forward(self.model, self.data)
+
+    def _set_object_pose_unlocked(self, name: str, pos, quat=(1, 0, 0, 0), vel=None) -> None:
         j = self.model.joint(f"{name}_free")
         a = self.model.jnt_qposadr[j.id]
         self.data.qpos[a:a + 3] = pos
         self.data.qpos[a + 3:a + 7] = quat
         self.data.qvel[self.model.jnt_dofadr[j.id]:self.model.jnt_dofadr[j.id] + 6] = 0 if vel is None else vel
-        mujoco.mj_forward(self.model, self.data)
+
+    def set_object_poses(self, poses: dict) -> None:
+        """Atomically pose multiple free objects under the physics lock (realtime-safe)."""
+        with self.lock:
+            for name, p in poses.items():
+                self._set_object_pose_unlocked(name, p[:3], p[3:7] if len(p) >= 7 else (1, 0, 0, 0))
+            mujoco.mj_forward(self.model, self.data)
 
     def close(self) -> None:
         if self._render_thread is not None:
             self._render_jobs.put(None)
             self._render_thread.join(timeout=5)
+        if getattr(self, "painter", None) is not None and hasattr(self.painter, "close"):
+            self.painter.close()

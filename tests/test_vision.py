@@ -508,7 +508,8 @@ def test_a_service_not_ready_stops_the_proxy_before_it_serves(mock, tmp_path):
 
 def test_services_are_named_name_equals_url():
     assert VP.parse_services(VP.DEFAULT_SERVICES) == {"sam3": "http://127.0.0.1:8314",
-                                                      "contact_graspnet": "http://127.0.0.1:8315"}
+                                                      "contact_graspnet": "http://127.0.0.1:8315",
+                                                      "robotrack": "http://127.0.0.1:8318"}
     for bad in ("sam3=http://a:1", "sam3=http://a:1,grasp=http://b:2", ""):
         with pytest.raises(ValueError):
             VP.parse_services(bad)
@@ -644,3 +645,83 @@ def test_the_robot_clients_tcp_closes_along_y_and_approaches_along_z(q):
             np.testing.assert_allclose(R.T @ d.xaxis[m.joint(joint).id], [0, sign, 0], atol=1e-9)
         for side in ("tip_left", "tip_right"):
             assert (R.T @ (d.body(f"{arm}_{side}").xpos - p))[2] < -0.05
+
+
+def test_track_end_to_end_and_unavailable_when_not_configured(tmp_path):
+    """Optional robotrack service: unavailable when omitted, full Tracks round-trip (Frames, arrays, query_frames)
+    when configured in --services."""
+    rgb, _, _, _ = M.scene()
+
+    class FrameObj:
+        def __init__(self, img):
+            self.rgb = img
+
+    # 1. Without robotrack configured: hello lists ground/segment/grasps only; track raises unavailable
+    m_off = M.Services(with_robotrack=False)
+    sock_off = str(tmp_path / "v_off.sock")
+    svcs_off = VP.Services(m_off.urls())
+    svcs_off.ready()
+    px_off = VP.Proxy(svcs_off, str(tmp_path / "calls_off.jsonl"))
+    px_off.serve(sock_off)
+    try:
+        v = vision.connect(f"unix:{sock_off}")
+        assert "track" not in v.hello()["functions"]
+        with pytest.raises(vision.VisionError) as ei:
+            v.track([FrameObj(rgb), FrameObj(rgb)], [(40, 50)])
+        assert ei.value.code == "unavailable"
+        v.close()
+    finally:
+        px_off.close()
+        m_off.close()
+
+    # 2. With robotrack configured: Frame objects, stacked ndarray, and per-point query_frames all round-trip
+    m_on = M.Services(with_robotrack=True)
+    sock_on = str(tmp_path / "v_on.sock")
+    log_on = str(tmp_path / "calls_on.jsonl")
+    svcs_on = VP.Services(m_on.urls())
+    svcs_on.ready()
+    px_on = VP.Proxy(svcs_on, log_on)
+    px_on.serve(sock_on)
+    try:
+        v = vision.connect(f"unix:{sock_on}")
+        assert "track" in v.hello()["functions"]
+        frames = [FrameObj(rgb) for _ in range(5)]
+        res = v.track(frames, [(40.0, 50.0), (80.0, 60.0)], query_frames=[0, 2])
+        assert isinstance(res, vision.Tracks)
+        assert res.tracks.shape == (5, 2, 2)
+        assert res.visibility.shape == (5, 2)
+        assert res.confidence is None
+        assert res.info.get("visible_threshold") == 0.6
+        np.testing.assert_allclose(res.tracks[0, 0], [40.0, 50.0], atol=1e-4)
+        np.testing.assert_allclose(res.tracks[4, 0], [48.0, 46.0], atol=1e-4)
+        np.testing.assert_allclose(res.tracks[2, 1], [80.0, 60.0], atol=1e-4)
+        np.testing.assert_allclose(res.tracks[4, 1], [84.0, 58.0], atol=1e-4)
+        assert res.visibility[0, 1] == 0.0 and res.visibility[2, 1] == 1.0
+        # Stacked T x H x W x 3 uint8 array works identically
+        vid = np.stack([rgb] * 4, axis=0)
+        res2 = v.track(vid, [(10, 20)])
+        assert res2.tracks.shape == (4, 1, 2)
+        # MP4 file path passes compressed bytes directly (zero decoding/re-encoding)
+        mp4_path = tmp_path / "clip.mp4"
+        mp4_path.write_bytes(b"\x00\x00\x00\x18ftypmp42mockdata")
+        res3 = v.track(str(mp4_path), [(15, 25)])
+        assert res3.tracks.shape == (8, 1, 2)
+        assert m_on.requests[-1][2].get("video") is not None and "frames" not in m_on.requests[-1][2]
+        # Client-side validation rejects bad inputs before hitting the socket
+        with pytest.raises(vision.VisionError) as ei:
+            v.track(str(tmp_path / "missing.mp4"), [(10, 20)])
+        assert ei.value.code == "invalid_arguments"
+        with pytest.raises(vision.VisionError) as ei:
+            v.track([rgb], [(10, 20)])
+        assert ei.value.code == "invalid_arguments"
+        with pytest.raises(vision.VisionError) as ei:
+            v.track(vid, [(10, 20)], query_frames=[9])
+        assert ei.value.code == "invalid_arguments"
+        v.close()
+        entries = [json.loads(line) for line in open(log_on)]
+        track_entries = [e for e in entries if e["op"] == "track"]
+        assert len(track_entries) == 3 and track_entries[0]["ok"] is True and track_entries[0]["returned"] == 2
+        assert "video_mp4" in track_entries[2]["request"]["arrays"]
+    finally:
+        px_on.close()
+        m_on.close()

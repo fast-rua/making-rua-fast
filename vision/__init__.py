@@ -1,4 +1,4 @@
-"""vision: SAM3 and Contact-GraspNet for your programs, as plain functions on frames (docs/VISION.md).
+"""vision: SAM3, Contact-GraspNet and RoboTracker for your programs, as plain functions on frames (docs/VISION.md).
 
     import vision
     f = r.cameras(["top"])["top"]
@@ -6,6 +6,7 @@
     per_point = vision.segment(f, [(320, 240)])        # [Masks]: .masks (m x H x W bool), .scores, .error
     g = vision.grasps(f, found.masks[0])               # Grasps: .poses (m x 4 x 4, f's camera), .scores, .widths, ...
     T = vision.tcp_poses(f, g.poses)                   # the TCP's world poses: r.move(T[0], ee="left")
+    tr = vision.track(frames, [(320, 240)])            # Tracks: .tracks (T x N x 2 [u, v]), .visibility (T x N)
 
 Each call sends its arrays to the vision process outside the sandbox, which passes them to the model's service and
 returns the service's answer as numpy, as the service gave it: nothing filtered, reordered or kept between calls. The
@@ -28,8 +29,8 @@ from vision import _wire
 from vision.geometry import (DEPTH_RANGE_M, GRASPNET_DEPTH_M, GRASPNET_TO_TCP, camera_points, tcp_poses, to_camera,
                              to_world, world_points)
 
-__all__ = ["ground", "segment", "grasps", "connect", "Vision", "Regions", "Masks", "Grasps", "VisionError",
-           "camera_points", "world_points", "to_world", "to_camera", "tcp_poses", "GRASPNET_TO_TCP",
+__all__ = ["ground", "segment", "grasps", "track", "connect", "Vision", "Regions", "Masks", "Grasps", "Tracks",
+           "VisionError", "camera_points", "world_points", "to_world", "to_camera", "tcp_poses", "GRASPNET_TO_TCP",
            "GRASPNET_DEPTH_M", "DEPTH_RANGE_M"]
 DEFAULT_TIMEOUT_S = 120.0
 
@@ -84,6 +85,20 @@ class Grasps(NamedTuple):
     def __repr__(self):
         return (f"Grasps(m={len(self.scores)}, scores={np.round(self.scores, 3).tolist()}, "
                 f"widths={np.round(self.widths, 4).tolist()})")
+
+
+class Tracks(NamedTuple):
+    """Point tracks across a sequence of RGB frames, in the query points' order. tracks: T x N x 2 float64, [u, v]
+    pixels per frame and point; visibility: T x N float64 (0..1); confidence: T x N float64 or None; info: dict."""
+    tracks: np.ndarray
+    visibility: np.ndarray
+    confidence: np.ndarray | None
+    info: dict
+
+    def __repr__(self):
+        T, N = self.tracks.shape[:2]
+        vis_end = np.round(self.visibility[-1], 3).tolist() if T else []
+        return f"Tracks(T={T}, N={N}, last_vis={vis_end})"
 
 
 class Vision:
@@ -188,6 +203,22 @@ class Vision:
         reply, out = self.request("grasps", {"k": k, "seed": seed}, arrays)
         return Grasps(out["poses"], out["scores"], out["widths"], out["contacts"], reply.get("input") or {})
 
+    def track(self, frames, points_uv, query_frames=None) -> Tracks:
+        """RoboTracker point tracking across RGB frames (an MP4 file path, Frame objects, HxWx3 arrays, or a TxHxWx3
+        uint8 array). points_uv: N x 2 [u, v] pixel coordinates; query_frames: frame index (default 0) or length-N
+        frame indices (docs/VISION.md)."""
+        pts = _points_uv(points_uv)
+        N = pts.shape[0]
+        if isinstance(frames, (str, os.PathLike)):
+            mp4 = _mp4_file(frames)
+            qf = _query_frames(query_frames, N, None)
+            reply, out = self.request("track", {"query_frames": qf}, {"video_mp4": mp4, "points_uv": pts})
+        else:
+            vid = _frames(frames)
+            qf = _query_frames(query_frames, N, vid.shape[0])
+            reply, out = self.request("track", {"query_frames": qf}, {"frames": vid, "points_uv": pts})
+        return Tracks(out["tracks"], out["visibility"], out.get("confidence"), reply.get("info") or {})
+
     def close(self) -> None:
         """Close this thread's connection (each thread's closes when the thread ends)."""
         self._drop()
@@ -198,6 +229,58 @@ def _rgb(frame) -> np.ndarray:
     if rgb is None:
         raise VisionError({"code": "invalid_arguments", "message": "the frame has no rgb image"})
     return np.asarray(rgb, dtype=np.uint8)
+
+
+def _frames(frames) -> np.ndarray:
+    if isinstance(frames, np.ndarray):
+        arr = np.asarray(frames, dtype=np.uint8)
+        if arr.ndim != 4 or arr.shape[3] != 3 or arr.shape[0] < 2:
+            raise VisionError({"code": "invalid_arguments",
+                               "message": "frames must be T x H x W x 3 uint8 with T >= 2"})
+        return np.ascontiguousarray(arr)
+    seq = list(frames)
+    if len(seq) < 2:
+        raise VisionError({"code": "invalid_arguments", "message": "track needs at least 2 frames"})
+    imgs = [np.asarray(f.rgb, dtype=np.uint8) if hasattr(f, "rgb") else np.asarray(f, dtype=np.uint8) for f in seq]
+    shape = imgs[0].shape
+    if len(shape) != 3 or shape[2] != 3 or any(im.shape != shape for im in imgs):
+        raise VisionError({"code": "invalid_arguments",
+                           "message": "every frame must be an H x W x 3 uint8 RGB image of the same size"})
+    return np.ascontiguousarray(np.stack(imgs, axis=0))
+
+
+def _points_uv(points_uv) -> np.ndarray:
+    pts = np.asarray(points_uv, dtype=np.float32)
+    if pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 1:
+        raise VisionError({"code": "invalid_arguments", "message": "points_uv must be N x 2 with N >= 1"})
+    return np.ascontiguousarray(pts)
+
+
+def _mp4_file(path) -> np.ndarray:
+    try:
+        data = open(path, "rb").read()
+    except OSError as e:
+        raise VisionError({"code": "invalid_arguments", "message": f"cannot read video {path!r}: {e}"}) from None
+    if not data:
+        raise VisionError({"code": "invalid_arguments", "message": f"video file {path!r} is empty"})
+    return np.frombuffer(data, dtype=np.uint8)
+
+
+def _query_frames(query_frames, n: int, t: int | None) -> list[int]:
+    if query_frames is None:
+        qf = [0] * n
+    elif isinstance(query_frames, (int, np.integer)):
+        qf = [int(query_frames)] * n
+    else:
+        qf = [int(x) for x in query_frames]
+        if len(qf) != n:
+            raise VisionError({"code": "invalid_arguments",
+                               "message": f"query_frames has {len(qf)} entries, expected {n}"})
+    if any(i < 0 or (t is not None and i >= t) for i in qf):
+        hi = f"[0, {t - 1}]" if t is not None else ">= 0"
+        raise VisionError({"code": "invalid_arguments",
+                           "message": f"query_frames values must be {hi}"})
+    return qf
 
 
 _DEFAULT: list = []
@@ -234,3 +317,8 @@ def segment(frame, points_uv, k: int = 3) -> list:
 def grasps(frame, mask, scene=None, k: int = 32, seed: int = 0) -> Grasps:
     """Vision.grasps on the default client ($VISION_ADDR)."""
     return _default().grasps(frame, mask, scene, k, seed)
+
+
+def track(frames, points_uv, query_frames=None) -> Tracks:
+    """Vision.track on the default client ($VISION_ADDR)."""
+    return _default().track(frames, points_uv, query_frames=query_frames)

@@ -680,8 +680,12 @@ def _serve_control(driver: Driver, conn, done: threading.Event):
                                   "settle_s": settle, "finished": driver.finished}
                 elif op == "description":
                     result = driver.desc
-                elif op in ("camera_scene", "camera_state"):     # the simulated camera process (camerad --sim)
+                elif op in ("camera_scene", "camera_state", "camera_textures"):  # the simulated camera process (camerad --sim)
                     result = _camera_op(driver, op)
+                elif op == "set_poses":                          # privileged sim scene animation (e.g. shell game dealer)
+                    poses = req.get("poses") or {}
+                    driver.backend.set_object_poses(poses)
+                    result = {"t": driver.c.t, "n": len(poses)}
                 elif op == "status":
                     result = {"t": driver.c.t, "finished": driver.finished, "clients": sorted(driver.clients.values())}
                 elif op == "shutdown":
@@ -719,6 +723,8 @@ def _camera_op(driver: Driver, op: str) -> dict:
     if op == "camera_scene":
         return {"task": driver.task, "lockstep": driver.lockstep, "fingerprint": b.render_fingerprint(),
                 "camera_addr": driver.desc.get("camera_addr")}
+    if op == "camera_textures":
+        return b.paint_textures()
     if driver.lockstep:
         with driver.lock:
             return b.camera_state()
@@ -902,6 +908,11 @@ def main():
             ap.error("--duration-scale: 0.2-2")
         desc["duration_scale"] = float(args.duration_scale)
         print(f"robotd: a move's duration= runs x{args.duration_scale:g}", flush=True)
+    if args.sim == "yam":
+        for cam, info in (getattr(scene, "extra_cameras", None) or {}).items():
+            desc["cameras"][cam] = info.get("description") or f"fixed camera ({cam})"
+        if getattr(scene, "public_spec", None):
+            desc["robopaint"] = scene.public_spec
     if args.grip_force_max is not None:
         cap_grip_force(desc, args.grip_force_max)
         print(f"robotd: grip force at most {args.grip_force_max:g} N per pad", flush=True)

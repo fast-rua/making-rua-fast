@@ -1,5 +1,5 @@
-"""The vision proxy: the SAM3 and Contact-GraspNet services for the agent's `vision` client, on the trusted side of the
-sandbox.
+"""The vision proxy: the SAM3, Contact-GraspNet and RoboTracker services for the agent's `vision` client, on the
+trusted side of the sandbox.
 
 scripts/agent_run_real.py starts it with --vision, outside the sandbox, under the robot venv's Python:
 
@@ -18,6 +18,11 @@ The services (on the GPU host, reached through a local tunnel; nothing is starte
 - Contact-GraspNet, `contact_graspnet`: POST /v1/grasp-proposals {scene_points_npy_base64, target_points_npy_base64
   (N x 3 float32, one camera's frame), max_candidates, forward_passes (1), seed} -> poses_camera_npy_base64,
   scores_npy_base64, openings_m_npy_base64, contact_points_camera_npy_base64, input_regime.
+- RoboTracker, `robotrack` (optional: without it `track` answers `unavailable`): POST /v1/track {video (MP4 base64)
+  or frames (JPEG base64 each), query_points, query_frames} -> tracks (T x N x 2), visibility (T x N), frame_indices,
+  image_size, inference_size, visible_threshold (schema b200.robotrack.track.v1). Frames given as arrays are sent
+  encoded (H.264 at crf 18 from 8 frames, else or without ffmpeg JPEG q92), so the model sees them lossily
+  compressed; an MP4 file the client gives is sent as it is.
 
 Each request names its schema (SCHEMAS) and each answer its own, with request_id, model, metrics {queue_ms,
 inference_ms, total_ms} and service_identity. Arrays are .npy files in base64, images PNG. A refused request is an HTTP
@@ -53,17 +58,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from vision import _wire                                  # noqa: E402
 
-DEFAULT_SERVICES = "sam3=http://127.0.0.1:8314,contact_graspnet=http://127.0.0.1:8315"
+DEFAULT_SERVICES = "sam3=http://127.0.0.1:8314,contact_graspnet=http://127.0.0.1:8315,robotrack=http://127.0.0.1:8318"
 # GET /healthz: {"schema": HEALTH_SCHEMA, "ready": true, "warmup_complete": true, "service": NAME, "capabilities"}
 HEALTH_SCHEMA = "ora.model-service.health.v1"
 HEALTH = {"sam3": ("segmentation", ("ground_text", "segment_points_v1")),
           "contact_graspnet": ("grasp_proposals", ("grasp_proposals_v1",))}
-IDENTITY = ("instance_id", "pid", "started_unix_s", "adapter_sha256", "model", "protocol_version", "replicas",
-            "capabilities", "input_policy")
-SCHEMAS = {route: (f"ora.model-service.{route}-request.v1", f"ora.model-service.{route}.v1")
-           for route in ("ground-text", "segment-points", "grasp-proposals")}
-TIMEOUT_S = {"sam3": 30.0, "contact_graspnet": 45.0}      # one request's answer
-SERVICE_OF = {"ground": "sam3", "segment": "sam3", "grasps": "contact_graspnet"}
+OPTIONAL_HEALTH = {"robotrack": ("point_tracking", "b200.robotrack.health.v1")}
+ALL_HEALTH = {**HEALTH, **OPTIONAL_HEALTH}
+IDENTITY = ("instance_id", "pid", "started_unix_s", "adapter_sha256", "checkpoint_sha256", "source_commit",
+            "model", "protocol_version", "replicas", "capabilities", "input_policy", "limits")
+SCHEMAS = {
+    **{route: (f"ora.model-service.{route}-request.v1", f"ora.model-service.{route}.v1")
+       for route in ("ground-text", "segment-points", "grasp-proposals")},
+    "track": (None, "b200.robotrack.track.v1"),
+}
+TIMEOUT_S = {"sam3": 30.0, "contact_graspnet": 45.0, "robotrack": 60.0}      # one request's answer
+SERVICE_OF = {"ground": "sam3", "segment": "sam3", "grasps": "contact_graspnet", "track": "robotrack"}
 IDLE_S = 300.0                                            # a connection idle this long between requests is closed
 MESSAGE_S = 30.0                                          # a request begun, or an answer sent, must move within this
 
@@ -78,14 +88,17 @@ def array_digests(arrays: dict) -> dict:
 
 
 def parse_services(text: str) -> dict:
-    """NAME=URL,NAME=URL -> {name: url}, one URL for each of HEALTH's names."""
+    """NAME=URL,NAME=URL -> {name: url}, one URL for each of HEALTH's names (plus optional OPTIONAL_HEALTH names)."""
     out = {}
     for item in (text or "").split(","):
         name, _, url = item.strip().partition("=")
         if name:
             out[name.strip()] = url.strip()
-    if set(out) != set(HEALTH):
-        raise ValueError(f"services {text!r}: expected one URL for each of {sorted(HEALTH)}, as NAME=URL,NAME=URL")
+    unknown = set(out) - set(ALL_HEALTH)
+    missing = set(HEALTH) - set(out)
+    if unknown or missing:
+        raise ValueError(f"services {text!r}: expected URLs for {sorted(HEALTH)} (optional: {sorted(OPTIONAL_HEALTH)}), "
+                         f"as NAME=URL,NAME=URL")
     return out
 
 
@@ -104,6 +117,50 @@ def png(rgb: np.ndarray) -> str:
     b = io.BytesIO()
     Image.fromarray(rgb).save(b, format="PNG")
     return base64.b64encode(b.getvalue()).decode("ascii")
+
+
+def jpeg(rgb: np.ndarray, quality: int = 92) -> str:
+    from PIL import Image
+    b = io.BytesIO()
+    Image.fromarray(rgb).save(b, format="JPEG", quality=quality)
+    return base64.b64encode(b.getvalue()).decode("ascii")
+
+
+def mp4_base64(frames: np.ndarray, fps: int = 30) -> str | None:
+    """Encode T x H x W x 3 uint8 RGB frames into an in-memory H.264 MP4 (base64), or None if ffmpeg is absent."""
+    import shutil, subprocess, tempfile
+    ffmpeg = os.environ.get("FFMPEG")
+    if not ffmpeg:
+        try:
+            import imageio_ffmpeg
+            ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        except ImportError:
+            ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    T, H, W, _ = frames.shape
+    if H % 2 or W % 2:
+        return None
+    fd, path = tempfile.mkstemp(prefix="robotrack-", suffix=".mp4")
+    os.close(fd)
+    try:
+        cmd = [ffmpeg, "-y", "-f", "rawvideo", "-vcodec", "rawvideo", "-pix_fmt", "rgb24",
+               "-s", f"{W}x{H}", "-r", str(fps), "-i", "-",
+               "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-pix_fmt", "yuv420p",
+               "-movflags", "+faststart", path]
+        p = subprocess.run(cmd, input=np.ascontiguousarray(frames).tobytes(),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        if p.returncode != 0:
+            return None
+        with open(path, "rb") as f:
+            return base64.b64encode(f.read()).decode("ascii")
+    except Exception:
+        return None
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
 
 
 class Refused(Exception):
@@ -178,39 +235,48 @@ def _reading(name: str):
 
 
 class Services:
-    """The two services' requests: each request's arrays in the service's format, each answer's arrays back as numpy,
-    in the service's order. urls: {name: url} for HEALTH's names."""
+    """The configured vision services' requests: each request's arrays in the service's format, each answer's arrays
+    back as numpy, in the service's order. urls: {name: url} for HEALTH's names (plus optional robotrack)."""
 
     def __init__(self, urls: dict, timeout_s: dict | None = None):
         timeout_s = {**TIMEOUT_S, **(timeout_s or {})}
-        self.services = {name: Service(name, urls[name], timeout_s[name]) for name in HEALTH}
+        self.services = {name: Service(name, urls[name], timeout_s[name]) for name in ALL_HEALTH if name in urls}
         self.health = {}
 
     def ready(self) -> dict:
-        """Each service's GET /healthz, required ready and warm with the capabilities used here; RuntimeError if not.
-        {name: its identity}."""
-        for name, (kind, capabilities) in HEALTH.items():
-            service = self.services[name]
+        """Each configured service's GET /healthz, required ready and warm with the capabilities used here;
+        RuntimeError if not. {name: its identity}."""
+        for name, service in self.services.items():
             try:
                 h = service.call("GET", "/healthz")
             except Refused as e:
                 raise RuntimeError(f"{name} at {service.url}: {e}") from None
-            if (h.get("schema") != HEALTH_SCHEMA or h.get("ready") is not True or h.get("warmup_complete") is not True
-                    or h.get("service") != kind or not set(capabilities) <= set(h.get("capabilities") or ())):
-                raise RuntimeError(f"{name} at {service.url} is not a ready {kind} service with {list(capabilities)}: "
+            if name in HEALTH:
+                kind, capabilities = HEALTH[name]
+                ok = (h.get("schema") == HEALTH_SCHEMA and h.get("ready") is True
+                      and h.get("warmup_complete") is True and h.get("service") == kind
+                      and set(capabilities) <= set(h.get("capabilities") or ()))
+            else:
+                kind, schema = OPTIONAL_HEALTH[name]
+                ok = (h.get("schema") == schema and h.get("service") == kind
+                      and h.get("warmup_complete") is True)
+            if not ok:
+                raise RuntimeError(f"{name} at {service.url} is not a ready {kind} service: "
                                    + json.dumps({k: h.get(k) for k in ("schema", "ready", "warmup_complete", "service",
                                                                        "capabilities")}))
             self.health[name] = {k: h[k] for k in IDENTITY if k in h}
         return self.health
 
     def describe(self) -> dict:
-        return {"functions": ["ground", "segment", "grasps"],
+        funcs = [op for op, svc in SERVICE_OF.items() if svc in self.services]
+        return {"functions": funcs,
                 "services": {name: {"url": s.url, **self.health.get(name, {})} for name, s in self.services.items()}}
 
     def _post(self, name: str, route: str, payload: dict) -> tuple:
         request_schema, answer_schema = SCHEMAS[route]
+        body = payload if request_schema is None else {"schema": request_schema, **payload}
         t0 = time.perf_counter()
-        answer = self.services[name].call("POST", f"/v1/{route}", {"schema": request_schema, **payload})
+        answer = self.services[name].call("POST", f"/v1/{route}", body)
         roundtrip = (time.perf_counter() - t0) * 1000
         if answer.get("schema") != answer_schema:
             raise Refused("service_response", f"{name}: answered schema {answer.get('schema')!r}, not {answer_schema}")
@@ -271,12 +337,93 @@ class Services:
                 raise ValueError({k: v.shape for k, v in out.items()})
         return {"input": answer.get("input_regime"), "meta": meta}, out
 
+    def track(self, params: dict, arrays: dict) -> tuple:
+        if "robotrack" not in self.services:
+            raise Refused("unavailable", "robotrack service is not configured (pass robotrack=URL in --services)")
+        pts = _points_uv(arrays)
+        N = pts.shape[0]
+        if "video_mp4" in arrays:
+            mp4 = _mp4_bytes(arrays)
+            qf = _query_frames(params.get("query_frames"), N, None)
+            payload = {"video": base64.b64encode(mp4).decode("ascii"),
+                       "query_points": pts.astype(float).tolist(), "query_frames": qf}
+            T = None
+        else:
+            frames = _video(arrays)
+            T = frames.shape[0]
+            qf = _query_frames(params.get("query_frames"), N, T)
+            payload = _build_robotrack_request(frames, pts, qf)
+        answer, meta = self._post("robotrack", "track", payload)
+        info, out = _parse_robotrack_response(answer, T, N)
+        return {"info": info, "meta": meta}, out
+
+
+def _build_robotrack_request(frames: np.ndarray, points_uv: np.ndarray, query_frames: list[int]) -> dict:
+    """Wire adapter for B200 RoboTracker POST /v1/track (prefers compact MP4 over tunnel for T >= 8)."""
+    vid = mp4_base64(frames) if frames.shape[0] >= 8 else None
+    media = {"video": vid} if vid is not None else {"frames": [jpeg(frames[i]) for i in range(frames.shape[0])]}
+    return {
+        **media,
+        "query_points": points_uv.astype(float).tolist(),
+        "query_frames": query_frames,
+    }
+
+
+def _parse_robotrack_response(answer: dict, T: int | None, N: int) -> tuple[dict, dict]:
+    """Decode B200 RoboTracker answer (schema b200.robotrack.track.v1) into numpy arrays."""
+    with _reading("robotrack"):
+        tracks = np.asarray(answer["tracks"], dtype=np.float64)
+        visibility = np.asarray(answer["visibility"], dtype=np.float64)
+        if T is None:
+            T = tracks.shape[0]
+        tracks = tracks.reshape(T, N, 2)
+        visibility = visibility.reshape(T, N)
+        out = {"tracks": tracks, "visibility": visibility}
+        if answer.get("confidence") is not None:
+            out["confidence"] = np.asarray(answer["confidence"], dtype=np.float64).reshape(T, N)
+        info = {k: answer[k] for k in ("frame_indices", "image_size", "inference_size", "visible_threshold")
+                if k in answer}
+    return info, out
+
 
 def _image(arrays: dict) -> np.ndarray:
     rgb = arrays.get("rgb")
     if rgb is None or rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
         raise Refused("invalid_arguments", "needs rgb: an H x W x 3 uint8 image", field="rgb")
     return rgb
+
+
+def _video(arrays: dict) -> np.ndarray:
+    frames = arrays.get("frames")
+    if frames is None or frames.dtype != np.uint8 or frames.ndim != 4 or frames.shape[3] != 3 or frames.shape[0] < 2:
+        raise Refused("invalid_arguments", "needs frames: a T x H x W x 3 uint8 array with T >= 2", field="frames")
+    return frames
+
+
+def _points_uv(arrays: dict) -> np.ndarray:
+    pts = arrays.get("points_uv")
+    if pts is None or pts.ndim != 2 or pts.shape[1] != 2 or pts.shape[0] < 1:
+        raise Refused("invalid_arguments", "needs points_uv: an N x 2 array with N >= 1", field="points_uv")
+    return pts.astype(np.float32)
+
+
+def _mp4_bytes(arrays: dict) -> bytes:
+    mp4 = arrays.get("video_mp4")
+    if mp4 is None or mp4.dtype != np.uint8 or mp4.ndim != 1 or mp4.size == 0:
+        raise Refused("invalid_arguments", "needs video_mp4: non-empty 1D uint8 bytes", field="video_mp4")
+    return np.ascontiguousarray(mp4).tobytes()
+
+
+def _query_frames(qf, n: int, t: int | None) -> list[int]:
+    if qf is None:
+        return [0] * n
+    if not isinstance(qf, list) or len(qf) != n:
+        raise Refused("invalid_arguments", f"query_frames must be a list of {n} frame indices", field="query_frames")
+    out = [int(x) for x in qf]
+    if any(i < 0 or (t is not None and i >= t) for i in out):
+        hi = f"[0, {t - 1}]" if t is not None else ">= 0"
+        raise Refused("invalid_arguments", f"query_frames values must be {hi}", field="query_frames")
+    return out
 
 
 # ------------------------------------------------------------------------------------------------ the server
@@ -373,7 +520,7 @@ class Proxy:
                 elif op in SERVICE_OF:
                     result, out = getattr(self.vision, op)(params, arrays)
                 else:
-                    raise Refused("unknown_op", f"unknown op {op!r}: hello, ground, segment or grasps")
+                    raise Refused("unknown_op", f"unknown op {op!r}: hello, ground, segment, grasps or track")
             reply = {"ok": True, **result}
         except Refused as e:
             reply, out = {"ok": False, "error": e.error}, {}
@@ -384,7 +531,8 @@ class Proxy:
         meta = reply.get("meta") or {}
         entry.update(ok=reply["ok"], dur_ms=round((time.time() - t0) * 1000, 2),
                      service={k: meta[k] for k in ("request_id", "instance_id", "latency_ms") if k in meta} or None,
-                     returned=sum(len(v) for k, v in out.items() if k.startswith("scores")),
+                     returned=(int(out["tracks"].shape[1]) if "tracks" in out
+                               else sum(len(v) for k, v in out.items() if k.startswith("scores"))),
                      result={"sha256": sha256(json.dumps(reply, sort_keys=True, default=str).encode()),
                              "arrays": {k: v["sha256"] for k, v in array_digests(out).items()}},
                      **({"error": reply["error"]} if not reply["ok"] else {}))
