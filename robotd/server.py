@@ -841,6 +841,9 @@ def main():
                     "thread, as the real robot does (perception and thinking then cost robot time)")
     ap.add_argument("--monitor", action="store_true",
                     help="real robot: keep the motors off; read joints, temperatures and cameras only")
+    ap.add_argument("--duration-scale", type=float, default=None, metavar="S",
+                    help="a move's duration= runs S x as long (default 1): the limits still hold. Real cell "
+                         "2026-12-04: 0.7, the agent's 2-3 s moves were slower than the arm needs")
     ap.add_argument("--grip-force-max", type=float, default=None, metavar="N",
                     help="cap each pad's grip force at N newtons (default: the description's, 50 N): a gripper "
                          "command's force= above it is held to it, a grip without force= uses it, and the overload "
@@ -894,6 +897,11 @@ def main():
     from robotd.robots.yam_station.model_files import with_model_files
     from robotd.core.controller import parse_fence
     desc = with_model_files(description(scale), backend.kinematics_model())
+    if args.duration_scale is not None:
+        if not 0.2 <= args.duration_scale <= 2.0:
+            ap.error("--duration-scale: 0.2-2")
+        desc["duration_scale"] = float(args.duration_scale)
+        print(f"robotd: a move's duration= runs x{args.duration_scale:g}", flush=True)
     if args.grip_force_max is not None:
         cap_grip_force(desc, args.grip_force_max)
         print(f"robotd: grip force at most {args.grip_force_max:g} N per pad", flush=True)

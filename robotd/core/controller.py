@@ -1545,7 +1545,7 @@ class Controller:
             vmax = self.vmax[idx] * (float(s["speed"]) / self.vmax[idx].max() if s.get("speed") else 1.0)
             vmax = np.minimum(vmax, self.vcap[idx])
             cmd.ref = (js, refs.JointGoal(self.q_ref[idx], self.dq_ref[idx], goal, vmax, vmax * 4, vmax * 40, DT,
-                                          s.get("duration"), self.ddq_now[idx]))
+                                          self._dur(s.get("duration")), self.ddq_now[idx]))
             cmd.end = self._joint_end(cmd, idx, goal)
         elif op == "move_to" and not s.get("line"):
             js = [n for a in cmd.arms for n in self.groups[a]]
@@ -1556,15 +1556,16 @@ class Controller:
             if s.get("speed") and not dur:
                 dist = max(np.linalg.norm(cmd.pose_goal[a][:3, 3] - cmd.P0[a][:3, 3]) for a in cmd.arms)
                 dur = dist / float(s["speed"])
-            cmd.ref = (js, refs.JointGoal(self.q_ref[idx], self.dq_ref[idx], goal, vmax, vmax * 4, vmax * 40, DT, dur,
-                                          self.ddq_now[idx]))
+            cmd.ref = (js, refs.JointGoal(self.q_ref[idx], self.dq_ref[idx], goal, vmax, vmax * 4, vmax * 40, DT,
+                                          self._dur(dur) if s.get("duration") else dur, self.ddq_now[idx]))
             cmd.end = {a: np.asarray(cmd.pose_goal[a], float) for a in cmd.arms}
         elif op == "move_to":                                         # straight line
             speed = float(s.get("speed") or self.desc["linear_speed"])
             for a in cmd.arms:
                 d = np.linalg.norm(cmd.pose_goal[a][:3, 3] - cmd.P0[a][:3, 3])
                 ang = np.linalg.norm(pose_err(cmd.pose_goal[a], cmd.P0[a])[3:])
-                dur = float(s.get("duration") or max(d / speed * 1.875, ang / self.desc["angular_speed"] * 1.875, 0.2))
+                dur = float(self._dur(s.get("duration")) or max(d / speed * 1.875, ang / self.desc["angular_speed"] * 1.875,
+                                                             0.2))
                 v0, a0 = self._cart_rates(a, cmd.tcp[a])
                 cmd.cart[a] = refs.PoseBlend(refs.PoseLine(self._start_pose(cmd, a), cmd.pose_goal[a], dur), v0, a0,
                                              min(BLEND_S, dur))
@@ -2243,6 +2244,13 @@ class Controller:
                 cmd._t_done = self.t - cmd.t0
         if cmd.kind == "hold":
             self._done(cmd, "held")
+
+    def _dur(self, duration):
+        """A move's duration= as run: times desc["duration_scale"] (robotd --duration-scale; 1 by default). The limits
+        still hold: a joint goal is timed by Ruckig with this as its minimum, a line lags where a joint would be too fast."""
+        if not duration:
+            return duration
+        return max(0.2, float(duration) * float(self.desc.get("duration_scale", 1.0)))
 
     def _joint_end(self, cmd: Command, idx, goal) -> dict:
         """The controlled point's end pose per arm of a joint move or path ending at joint values goal (on idx)."""
