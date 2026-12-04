@@ -28,7 +28,9 @@ The contract (docs/SPEC.md 3.1, as corrected for Pi 1.3.0):
   list at the next pull, at agent_settled (boundary pulls), or after IDLE_PULL_STALE_S with Pi idle (a command's
   pull whose turn never started).
 - abort(): Pi's `abort`, then `clear_queue`. Nothing is handed over at the turn_end of a run being aborted; pending
-  messages go out by the command once Pi settles. Messages already in the session that no request carried before an
+  messages go out by the command once Pi settles. abort(hold=True) (the operator's stop, agent_run_real.Controls)
+  also holds the agent: no command is sent, so no turn starts, until the operator's next message, which then goes out
+  with everything pending (an action's report of the stop among it); while held the episode is not finished(). Messages already in the session that no request carried before an
   aborted run settled (the abort cut off the request that was to read them) make the next command "resume", which
   starts a turn with a one-line harness note.
 - Each request's record (pi_context.js) names the messages it is the first to carry (carries_new), and a move of the
@@ -115,6 +117,7 @@ class PiDriver:
         self.unread = set()                        # messages in the session that no request has carried yet
         self.resume = False                        # an aborted run left unread messages: start a turn
         self.turn_expected = None                  # when a command's hand-over should have started a turn
+        self.held = False                          # the operator's stop: no turn starts until their next message
         self.last_agent_start = 0.0
         self.stats = {"thread_id": None, "session_file": None, "turns": 0, "model_calls": 0, "usage": {},
                       "errors": [], "operator_messages": [], "program_events": [], "compactions": 0, "events": 0,
@@ -343,7 +346,7 @@ class PiDriver:
     def _maybe_nudge(self):
         """Something pending and Pi's run over (ending or idle): send the command that hands it over if Pi is idle."""
         with self.lock:
-            if self.closing or self.nudge_out or not (self.pending or self.resume) \
+            if self.closing or self.held or self.nudge_out or not (self.pending or self.resume) \
                     or self.state not in ("ending", "idle"):
                 return
             rid = self.nudge_out = f"n{next(self.ids)}"
@@ -377,7 +380,9 @@ class PiDriver:
             self.reports[rid] = r
             self.pending.append(r)
             (self.stats["operator_messages"] if source == "operator" else self.stats["program_events"]).append(rec)
-        self._note("received", report=rid, source=source, images=len(images or ()), state=self.state)
+            released, self.held = self.held and source == "operator", self.held and source != "operator"
+        self._note("received", report=rid, source=source, images=len(images or ()), state=self.state,
+                   **({"released": True} if released else {}))
         self._maybe_nudge()
         return rec
 
@@ -412,18 +417,21 @@ class PiDriver:
 
     def finished(self) -> bool:
         with self.lock:
-            return (self.state == "idle" and self.idle_since is not None and not self.pending and not self.handed
-                    and not self.nudge_out and not self.resume and not self.unread and not self.turn_expected
-                    and time.time() - self.idle_since > self.linger_s)
+            return (self.state == "idle" and self.idle_since is not None and not self.held and not self.pending
+                    and not self.handed and not self.nudge_out and not self.resume and not self.unread
+                    and not self.turn_expected and time.time() - self.idle_since > self.linger_s)
 
     def maybe_prune(self) -> bool:
         """Nothing to do: pi_context.js retains images in every request, with no restart."""
         return False
 
-    def abort(self):
+    def abort(self, hold: bool = False):
         """Interrupt the running turn: Pi's abort, then clear_queue (which should hold nothing: its queues are not
-        used). Pending messages stay; they go out once Pi has settled."""
-        self._note("abort", state=self.state, pending=len(self.pending))
+        used). Pending messages stay; they go out once Pi has settled, or, with hold (the operator's stop), with the
+        operator's next message."""
+        with self.lock:
+            self.held = self.held or hold
+        self._note("abort", state=self.state, pending=len(self.pending), **({"hold": True} if hold else {}))
         self.request({"type": "abort"})
         q = self.request({"type": "clear_queue"})
         self._note("clear_queue", **q)

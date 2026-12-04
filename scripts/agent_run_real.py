@@ -33,6 +33,9 @@ history, imported, with its paths pointed at the cell), with these differences:
   `codex app-server --stdio` and scripts/agent/codex_driver.py speaks to it from here. The operator's messages
   (RUN/steer/inbox.jsonl, which the monitor's steer box appends to) go into the agent's running turn, or start a new
   one if it has finished; after its last turn the episode waits --linger-s for one before it ends.
+- The operator's controls (every agent): RUN/steer/control.jsonl, which the terminal UI (scripts/tui) appends to:
+  `stop` aborts the agent's turn, holds it until the operator's next message and stops every motion (the arms hold);
+  `end` ends the episode (end_reason operator_end), sealed as any end is (Controls).
 
 --sim SCENE runs the same episode on a simulated station instead of the cell, everything else unchanged (the sandbox,
 the Codex driver, pruning, the prompt's sections, the recordings, the profile):
@@ -1296,6 +1299,68 @@ class OperatorEvents:
             pass
 
 
+class Controls:
+    """The operator's controls for the running episode: RUN/steer/control.jsonl, one JSON object per line, appended by
+    the terminal UI (scripts/tui) and read here every tick, as the inbox is. Two operations:
+
+    - {"op": "stop"}: the agent's turn is aborted and no new one starts until the operator's next message
+      (PiDriver.abort(hold=True); an agent without abort, Codex's, keeps running), and robotd stops every motion
+      (its `stop`: the arms hold where they are, nothing latched, the agent can move them again).
+    - {"op": "end"}: the episode ends now (end_reason "operator_end"), and everything after the loop runs as for any
+      other end (the agent stopped, the check, the evidence, the log).
+
+    Each operation applied is kept in `log` (meta.json "operator_controls"). Lines of another shape are ignored."""
+
+    OPS = ("stop", "end")
+
+    def __init__(self, path: str):
+        self.path, self.pos, self.log = path, 0, []
+
+    def poll(self) -> list:
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(self.pos)
+                data = f.read()
+        except OSError:
+            return []
+        out = []
+        while b"\n" in data:
+            line, data = data.split(b"\n", 1)
+            self.pos += len(line) + 1
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(c, dict) and c.get("op") in self.OPS:
+                out.append(c)
+        return out
+
+    def apply(self, driver, r, notes: list) -> bool:
+        """The new operations, applied; True when one of them ends the episode."""
+        end = False
+        for c in self.poll():
+            rec = {"op": c["op"], "wall": round(time.time(), 3), "sent": c.get("wall"), "from": c.get("from")}
+            if c["op"] == "stop":
+                abort = getattr(driver, "abort", None)
+                try:
+                    if abort is not None:
+                        abort(hold=True)
+                    rec["agent"] = "aborted, held" if abort is not None else "no abort for this agent"
+                except Exception as e:                   # noqa: BLE001
+                    rec["agent"] = f"abort failed: {e!r}"
+                    notes.append(f"operator stop: the agent's abort failed: {e!r}")
+                try:
+                    r._call("stop")
+                    rec["robot"] = "stopped"
+                except Exception as e:                   # noqa: BLE001
+                    rec["robot"] = f"stop failed: {e!r}"
+                    notes.append(f"operator stop: robotd's stop failed: {e!r}")
+            else:
+                end = True
+            self.log.append(rec)
+        return end
+
+
 class ProgramEvents:
     """Tells the agent, in its running turn, when its program pauses or ends: the runner's status.json
     (WORKSPACE/.robot/current), read every half second. No polling on the agent's side. An ended program's own last
@@ -1799,8 +1864,9 @@ def main():
              [f"{ar.CODEX_DIR}/bin/codex", "app-server", "--stdio"] if steer
              else ar.agent_argv(a.agent, a.prompt, run, llm))
     inbox = os.path.join(run, "steer", "inbox.jsonl")
+    os.makedirs(os.path.dirname(inbox))                  # the operator's controls (Controls), for every agent
+    open(os.path.join(run, "steer", "control.jsonl"), "w").close()
     if steer:
-        os.makedirs(os.path.dirname(inbox))
         open(inbox, "w").close()
     meta = {"schema": "robotapi.agent-run.v1", "tag": a.tag, "task": a.task or a.sim, "real": not a.sim,
             "staggered": a.staggered, "playbook": a.playbook, "look_every_s": a.look_every_s if a.staggered else None,
@@ -2000,10 +2066,15 @@ def main():
                                                                              detail=a.push_detail),
                                      tmp=f"{tmp}/tmp") \
             if (driver is not None and push) else None
+        controls = Controls(os.path.join(run, "steer", "control.jsonl"))
+        meta["operator_controls"] = controls.log
         deadline, next_ping = t_agent + a.wall_h * 3600, 0.0
         while True:
             if agent.poll() is not None:
                 end_reason = "agent_exit"
+                break
+            if controls.apply(driver, r, notes):         # the operator's stop, or the end of the episode (scripts/tui)
+                end_reason = "operator_end"
                 break
             if driver is not None:
                 driver.poll_inbox()                      # the operator's messages, as they come

@@ -252,3 +252,23 @@ def test_finished_waits_for_pending_messages(h):
                               "rec": {"report": 999, "received": time.time()}})
         assert not h.drv.finished()
         h.drv.pending.clear()
+
+
+def test_an_operator_stop_holds_the_agent_until_the_operators_message(h):
+    """abort(hold=True) (the operator's stop): the report that comes after it starts no turn, the episode is not
+    finished while held, and the operator's message goes out with it, in one new turn."""
+    recs = []
+
+    def during():
+        h.drv.abort(hold=True)
+    assert h.pi.call(tool=True, during=during) is False
+    h.pi.finish()
+    recs.append(h.deliver("[action g] stopped"))
+    time.sleep(0.5)
+    assert recs[0]["delivered"] is None and h.drv.state == "idle" and h.drv.held
+    assert not h.drv.finished()
+    recs.append(h.drv.deliver("try the other bowl", source="operator"))
+    assert not h.drv.held
+    h.wait_idle()
+    assert [r["how"] for r in recs] == ["new_turn", "new_turn"]
+    h.check(recs)
