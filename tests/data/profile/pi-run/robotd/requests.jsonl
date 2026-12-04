@@ -1,0 +1,10 @@
+{"n": 1, "wall": 1796360401.9, "dur_s": 0.0, "client": 7, "t0": 1.9, "t1": 1.9, "req": {"op": "hello", "program": {"argv": ["-m", "robot.kernel", "--serve"]}, "client": "kernel-actions"}, "rep": {"ok": true, "result": {}}}
+{"n": 2, "wall": 1796360401.95, "dur_s": 0.0, "client": 9, "t0": 1.95, "t1": 1.95, "req": {"op": "hello", "program": {"argv": ["probe.py"]}}, "rep": {"ok": true, "result": {}}}
+{"n": 3, "wall": 1796360402.0, "dur_s": 0.001, "client": 7, "t0": 1.999, "t1": 2.0, "req": {"op": "state"}, "rep": {"ok": true, "result": {}}}
+{"n": 4, "wall": 1796360406.0, "dur_s": 3.9, "client": 7, "t0": 2.1, "t1": 6.0, "req": {"op": "command", "spec": {"op": "goal", "ee": "left"}}, "rep": {"ok": true, "result": {}}}
+{"n": 5, "wall": 1796360408.0, "dur_s": 1.89, "client": 7, "t0": 6.11, "t1": 8.0, "req": {"op": "command", "spec": {"op": "goal", "ee": "left"}}, "rep": {"ok": true, "result": {}}}
+{"n": 6, "wall": 1796360408.02, "dur_s": 0.0, "client": 7, "t0": 8.02, "t1": 8.02, "req": {"op": "command", "spec": {"op": "goal", "ee": "left", "dry_run": true}}, "rep": {"ok": true, "result": {}}}
+{"n": 7, "wall": 1796360410.0, "dur_s": 1.69, "client": 7, "t0": 8.31, "t1": 10.0, "req": {"op": "command", "spec": {"op": "path", "ee": "left"}}, "rep": {"ok": true, "result": {}}}
+{"n": 8, "wall": 1796360413.0, "dur_s": 1.0, "client": 9, "t0": 12.0, "t1": 13.0, "req": {"op": "command", "spec": {"op": "gripper"}}, "rep": {"ok": true, "result": {}}}
+{"n": 9, "wall": 1796360415.05, "dur_s": 0.0, "client": 7, "t0": 15.05, "t1": 15.05, "req": {"op": "command", "spec": {"op": "goal", "ee": "left"}}, "rep": {"ok": false, "error": {"type": "InvalidCommand", "message": "x"}}}
+{"n": 10, "wall": 1796360417.0, "dur_s": 1.5, "client": 7, "t0": 15.5, "t1": 17.0, "req": {"op": "command", "spec": {"op": "goal", "ee": "left"}}, "rep": {"ok": true, "result": {}}}

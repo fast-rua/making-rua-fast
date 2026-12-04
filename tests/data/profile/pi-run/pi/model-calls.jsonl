@@ -1,0 +1,4 @@
+{"schema": "ora.play-perf-call.v1", "model_call_id": "c0", "started_unix_ms": 1796360401000, "first_token_unix_ms": 1796360401300, "ended_unix_ms": 1796360401800, "output_tokens": 0}
+{"schema": "ora.play-perf-call.v1", "model_call_id": "c1", "started_unix_ms": 1796360403000, "first_token_unix_ms": 1796360403400, "ended_unix_ms": 1796360404200, "output_tokens": 0}
+{"schema": "ora.play-perf-call.v1", "model_call_id": "c2", "started_unix_ms": 1796360409000, "first_token_unix_ms": 1796360410000, "ended_unix_ms": 1796360411000, "output_tokens": 0}
+{"schema": "ora.play-perf-call.v1", "model_call_id": "c3", "started_unix_ms": 1796360414000, "first_token_unix_ms": 1796360414200, "ended_unix_ms": 1796360414500, "output_tokens": 0}
