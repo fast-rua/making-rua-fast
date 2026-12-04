@@ -82,6 +82,9 @@ the running action has sent it so far, or what an action declared with kernel.qu
 for r.reachable(..., after=), r.ik(..., after=) and a ghost's after= (docs/MANUAL.md). It cannot see moves the running
 action has yet to send, nor where a queued action without ends= goes.
 
+kernel.push(text, images=None, cameras=False) sends a message of your own the same way, at once, from any code in the kernel
+(an action's while its arm moves, a watch's check, a hook), and stops nothing; at most one every PUSH_MIN_S.
+
 With ROBOT_KERNEL_STAGGER set (the episode harness, --staggered) reports carry `[queue]` lines saying what runs (and
 which command of it), and what waits; an action queued while the arms hold sends a short message as it starts; and each
 time the harness writes EVENTS/look.request (the agent's turn ended while an action runs) the kernel sends a look: the
@@ -872,6 +875,67 @@ def _look() -> None:
     _write_event(a, {"name": a.name, "status": "look", "ok": True, "phase": "look", "text": "".join(buf),
                      "images": list(dict.fromkeys(shown)), "t0": round(a.t0, 3), "t1": round(time.time(), 3),
                      "report_s": round(time.time() - t0, 2)})
+
+
+PUSH_MIN_S = 1.0                     # kernel.push: at most one message this often
+PUSH_MAX_IMAGES = 4
+PUSH_MAX_CHARS = 4000
+_PUSHES = [0]
+_LAST_PUSH = [0.0]
+_PUSH_LOCK = threading.Lock()
+
+
+def push(text: str, images=None, cameras: bool = False) -> bool:
+    """Send yourself a message now, without stopping anything: `text`, the image files in `images` (paths, at most
+    PUSH_MAX_IMAGES) and, with cameras=True, every camera as one grid as of now. It goes the way an action's report
+    goes: into your running turn, or it starts a turn if you have ended yours. Call it from anywhere in the kernel: an
+    action's code while its arm moves, a watch's check, a hook, a call. At most one every PUSH_MIN_S seconds: a push
+    sooner sends nothing and returns False. Without the push (no events directory) it prints `[push N] ...` into the
+    output of whatever runs it instead, and returns False."""
+    d = os.environ.get(EVENTS_ENV)
+    with _PUSH_LOCK:
+        now = time.time()
+        if d and now - _LAST_PUSH[0] < PUSH_MIN_S:
+            return False
+        _LAST_PUSH[0] = now
+        _PUSHES[0] += 1
+        n = _PUSHES[0]
+    body = str(text)
+    if len(body) > PUSH_MAX_CHARS:
+        body = body[:PUSH_MAX_CHARS] + f" ... [{len(body) - PUSH_MAX_CHARS} characters cut]"
+    given = [os.path.abspath(str(p)) for p in (images or [])]
+    shown = [p for p in given[:PUSH_MAX_IMAGES] if os.path.isfile(p)]
+    notes = [f"[push {n}] no such image: {p}" for p in given[:PUSH_MAX_IMAGES] if not os.path.isfile(p)]
+    if len(given) > PUSH_MAX_IMAGES:
+        notes.append(f"[push {n}] {len(given) - PUSH_MAX_IMAGES} more images left out (at most {PUSH_MAX_IMAGES})")
+    if cameras:
+        from robot import viz
+        with _REPORT_LOCK:                        # the reports' connection, one user at a time
+            try:
+                shown.append(viz.show_cameras(f"push-{n}", _report_robot(), quiet=True))
+            except Exception as e:                # noqa: BLE001
+                _drop_report_robot()
+                notes.append(f"[push {n}] no camera grid: {type(e).__name__}: {e}")
+    lines = [f"[push {n}] {line}" for line in (body.splitlines() or [""])] + notes
+    with _QUEUE_LOCK:
+        a = _CURRENT[0] if _CURRENT else None
+    if a is not None and os.environ.get(STAGGER_ENV):
+        lines += _queue_lines()
+    text_out = "".join(line + "\n" for line in lines)
+    if not d:
+        print(text_out, end="", flush=True)
+        return False
+    _journal("push", a, number=n, images=len(shown))
+    os.makedirs(d, exist_ok=True)
+    _EVENT_SEQ[0] += 1
+    path = os.path.join(d, f"{int(time.time() * 1000)}-{_EVENT_SEQ[0]:04d}-push-{n}.json")
+    with open(path + ".tmp", "w") as f:
+        json.dump({"name": f"push-{n}", "status": "push", "ok": True, "phase": "push", "kind": "push",
+                   "text": text_out, "images": list(dict.fromkeys(shown)), "t0": round(now, 3),
+                   "t1": round(time.time(), 3), "report_s": round(time.time() - now, 2),
+                   "written": round(time.time(), 3)}, f)
+    os.replace(path + ".tmp", path)
+    return True
 
 
 def action() -> Action | None:
