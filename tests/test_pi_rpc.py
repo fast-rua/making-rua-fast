@@ -3,7 +3,9 @@ against a scripted model (tests/mock_llm.py): no real model, no sandbox, no robo
 node_modules ($PI_MODULES, else $ROBOT_HOME/pi/node_modules) are missing. Checks what the fake Pi of
 test_pi_driver.py assumes about Pi, and the extensions: every delivered message is written once to Pi's session file
 and is in every model request after it; image retention; the write guard; the bash time limit; the note after a reply
-cut off at max_tokens; the request shape (temperature)."""
+cut off at max_tokens; the request shape (temperature); --attach-views (pi_views.js): a bash call's [views] images in
+the next request, as `read` sends them, and retained as every other image."""
+import base64
 import glob
 import json
 import os
@@ -36,7 +38,7 @@ pytestmark = pytest.mark.skipif(not (os.path.exists(PI_CLI) and os.path.exists(N
 class Episode:
     """Pi in RPC mode on the mock model, in tmp/ws, driven by PiDriver; the launcher's tick in a thread."""
 
-    def __init__(self, tmp, script, env=None):
+    def __init__(self, tmp, script, env=None, extra=()):
         self.tmp, self.ws = tmp, str(tmp / "ws")
         os.makedirs(self.ws, exist_ok=True)
         agent = tmp / "agent"
@@ -56,7 +58,7 @@ class Episode:
         self.sessions = str(tmp / "sessions")
         argv = [NODE, PI_CLI, "--mode", "rpc", "--provider", "mock", "--model", MODEL, "--thinking", "low",
                 "--tools", "read,bash,edit,write", "--session-dir", self.sessions, "--no-extensions",
-                *[x for e in EXTENSIONS for x in ("--extension", os.path.join(REPO, "scripts", "agent", e))],
+                *[x for e in [*EXTENSIONS, *extra] for x in ("--extension", os.path.join(REPO, "scripts", "agent", e))],
                 "--no-mcp", "--no-skills", "--no-prompt-templates", "--no-themes", "--no-approve"]
         penv = {"PATH": "/usr/bin:/bin", "HOME": str(tmp), "PI_CODING_AGENT_DIR": str(agent), "PI_OFFLINE": "1",
                 "PI_SKIP_VERSION_CHECK": "1", "PI_TELEMETRY": "0", "ORA_PI_TEMPERATURE": "0.0",
@@ -122,8 +124,8 @@ class Episode:
 def episode(tmp_path):
     made = []
 
-    def make(script, env=None):
-        made.append(Episode(tmp_path, script, env))
+    def make(script, env=None, extra=()):
+        made.append(Episode(tmp_path, script, env, extra))
         return made[-1]
     yield make
     for e in made:
@@ -252,3 +254,74 @@ def test_a_reply_cut_off_at_max_tokens_gets_one_more_request(episode):
     notes = [x for x in e.session() if x.get("type") == "custom_message" and x.get("customType") == "ora-async-pi.length"]
     assert len(notes) == 1
     assert "output token limit" in json.dumps(e.llm.requests[1]["messages"][-1])
+
+
+def _image_urls(msgs):
+    return [c["image_url"]["url"] for m in msgs if isinstance(m.get("content"), list) for c in m["content"]
+            if c.get("type") == "image_url"]
+
+
+def test_attached_views_reach_the_next_request_as_read_sends_them(episode, tmp_path):
+    """--attach-views: a bash call that prints [views] gets the images in its own result; the next request carries
+    them after the tool's message, with the same bytes a `read` of the same file sends."""
+    ws = tmp_path / "ws"
+    (ws / "views").mkdir(parents=True)
+    a, mon = str(ws / "views" / "a.png"), str(ws / "views" / "monitor-0.png")
+    write_png(a, np.full((8, 8, 3), 60, np.uint8))
+    write_png(mon, np.full((8, 8, 3), 120, np.uint8))
+    views = json.dumps([a, "views/monitor-0.png", "views/missing.png"])
+    e = episode([{"tool": "bash", "args": {"command": f"echo '[views] {views}'"}},
+                 {"tool": "read", "args": {"path": "views/a.png"}}, {"text": "seen"}], extra=["pi_views.js"])
+    e.wait_finished()
+    reqs = [r["messages"] for r in e.llm.requests]
+    assert len(reqs) == 3
+    tool = next(m for m in reqs[1] if m.get("role") == "tool")
+    assert f"[views] {views}" in tool["content"]                          # the [views] line stays
+    assert ("[views attached: 2 images below, in the order listed; not attached: views/missing.png (not found)]"
+            in tool["content"])
+    after = reqs[1][reqs[1].index(tool) + 1]                              # Pi's message with a tool result's images
+    assert after["role"] == "user" and after["content"][0]["text"] == "Attached image(s) from tool result:"
+
+    def url(p):
+        return "data:image/png;base64," + base64.b64encode(open(p, "rb").read()).decode()
+    assert _image_urls(reqs[1]) == [url(a), url(mon)]
+    assert _image_urls(reqs[2]) == [url(a), url(mon), url(a)]            # read's image: the same bytes
+    result = next(x["message"] for x in e.session() if (x.get("message") or {}).get("role") == "toolResult")
+    assert result["toolName"] == "bash"
+    assert result["details"]["ora_async_pi"]["images"] == [a, "views/monitor-0.png"]
+    assert [c["type"] for c in result["content"]] == ["text", "text", "image", "image"]
+    sizes = os.path.getsize(a) + os.path.getsize(mon)
+    assert e.drv.stats["views"] == {"calls": 1, "images": 2, "bytes": sizes, "skipped": 1, "over": 0}
+    [rec] = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "views"' in l]
+    assert rec["attached"] == 2 and rec["bytes"] == sizes and rec["tool_call"] == result["toolCallId"]
+    reqrecs = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "request"' in l]
+    assert [r["images_kept"] for r in reqrecs] == [0, 2, 3]
+    assert e.drv.stats["errors"] == []
+
+
+def test_attached_views_are_retained_and_replaced_in_batches(episode, tmp_path):
+    """Images attached to bash results count in pi_context.js's batches as any other image, by the files they came
+    from: a cutoff every 5 new images keeping the newest 2 and the newest monitor* image (here the oldest image)."""
+    ws = tmp_path / "ws"
+    (ws / "views").mkdir(parents=True)
+    calls = [["monitor-0", "v0a"], ["v1a", "v1b"], ["v2a", "v2b"], ["v3a", "v3b"]]
+    for k, names in enumerate(calls):
+        for n, name in enumerate(names):
+            write_png(str(ws / "views" / f"{name}.png"), np.full((8, 8, 3), 25 * k + 5 * n, np.uint8))
+    e = episode([{"tool": "bash", "args": {"command": "echo '[views] "
+                                           + json.dumps([f"views/{n}.png" for n in names]) + "'"}}
+                 for names in calls] + [{"text": "ok"}],
+                env={"ORA_PI_PRUNE_AFTER": "5", "ORA_PI_KEEP_IMAGES": "2"}, extra=["pi_views.js"])
+    e.wait_finished()
+    reqs = [r["messages"] for r in e.llm.requests]
+    assert len(reqs) == 5
+    # request k carries 2k images; at 6 (request 3) the cutoff moves: v2a, v2b and monitor-0 stay
+    assert [len(_image_urls(r)) for r in reqs] == [0, 2, 4, 3, 5]
+    breaks = [k for k in range(1, len(reqs)) if reqs[k][:len(reqs[k - 1])] != reqs[k - 1]]
+    assert breaks == [3], breaks
+    last = json.dumps(reqs[-1])
+    assert sorted(n for n in ("monitor-0", "v0a", "v1a", "v1b", "v2a", "v2b", "v3a", "v3b")
+                  if f"[image removed from the history: views/{n}.png]" in last) == ["v0a", "v1a", "v1b"]
+    prunes = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "prune"' in l]
+    assert [(p["images"], p["removed"], p["kept"]) for p in prunes] == [(6, 3, 3)]
+    assert e.drv.stats["views"]["images"] == 8 and e.drv.stats["views"]["calls"] == 4

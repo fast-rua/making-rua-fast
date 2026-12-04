@@ -9,7 +9,8 @@
 //     again. Between two moves the requests change only at their end. Images are counted in the order they appear
 //     (the session only grows: auto-compaction is off), across tool results (Pi's read of a PNG) and the driver's
 //     messages (pi_reports.js). A read's file is the path its tool call named; a driver message's files are its
-//     details.ora_async_pi.images; a user message's are its `[views] [...]` lines, in order. PRUNE_AFTER 0: never.
+//     details.ora_async_pi.images, and so are the images pi_views.js attached to a bash result (--attach-views); a
+//     user message's are its `[views] [...]` lines, in order. PRUNE_AFTER 0: never.
 //   - The request shape of the provider profile that Pi's models.json cannot hold: temperature (ORA_PI_TEMPERATURE),
 //     set on the payload on `before_provider_request`.
 //   - One record per request, sent to the driver as an extension UI notification (`ora-async-pi:request {...}`) on
@@ -62,7 +63,12 @@ export function imageSlots(messages) {
     m.content.forEach((c, j) => { if (c?.type === "image") js.push(j); });
     if (js.length === 0) return;
     let paths;
-    if (m.role === "toolResult") paths = js.map(() => callPath.get(m.toolCallId) ?? null);
+    const attached = m.role === "toolResult" && Array.isArray(m.details?.ora_async_pi?.images)
+      ? m.details.ora_async_pi.images : null;
+    if (attached) {                     // pi_views.js: the result's last images are the attached files, in order
+      const first = js.length - attached.length;
+      paths = js.map((_, n) => (n < first ? callPath.get(m.toolCallId) ?? null : attached[n - first]));
+    } else if (m.role === "toolResult") paths = js.map(() => callPath.get(m.toolCallId) ?? null);
     else if (m.role === "custom" && m.customType === REPORT && Array.isArray(m.details?.ora_async_pi?.images))
       paths = m.details.ora_async_pi.images;
     else paths = viewsPaths(texts(m.content));

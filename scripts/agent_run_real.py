@@ -56,13 +56,16 @@ off, and the extensions PI_EXTENSIONS (scripts/agent/): pi_reports.js (the drive
 --prune-images new images, all but the newest --prune-keep images and 1 monitor image become notes, as Codex's
 driver prunes; temperature), pi_guard.js (write and edit only under /workspace
 and /tmp), pi_timeout.js (a bash call without a timeout gets 600 s), pi_length.js (a reply cut off at max_tokens gets
-one more request). Its commands run as Codex's do here, in the outer sandbox. The model is reached only through
-agent_run.py's ModelProxy: the sandbox's 127.0.0.1:3128 is bridged (sandbox_init.py) to a unix socket served here,
-which forwards POST /v1/chat/completions and GET /v1/models to --endpoint with the key (--key-file, --key-name),
-which never enters the sandbox: Pi's models.json holds the episode's token. AGENTS.md differs from Codex's only where
-it names Codex or its tools (PI_AGENTS_MD) and in the bash time limit's line. RUN/pi/ holds the Pi side: home/ (Pi's
-agent directory and its session), session.jsonl (a copy), rpc.jsonl (the RPC stream both ways), driver.jsonl (each
-message's hand-over and each request's record), requests.jsonl (the model proxy's), first-request.json, stderr.log.
+one more request); with --attach-views also pi_views.js (the images a bash command's `[views]` line names, at most
+--attach-views-max, attached to that command's own result, so the model sees them without a `read` call each;
+AGENTS.md's line on `[views]` says so, PI_ATTACH_VIEWS_MD). Its commands run as Codex's do here, in the outer
+sandbox. The model is reached only through agent_run.py's ModelProxy: the sandbox's 127.0.0.1:3128 is bridged
+(sandbox_init.py) to a unix socket served here, which forwards POST /v1/chat/completions and GET /v1/models to
+--endpoint with the key (--key-file, --key-name), which never enters the sandbox: Pi's models.json holds the episode's
+token. AGENTS.md differs from Codex's only where it names Codex or its tools (PI_AGENTS_MD) and in the bash time
+limit's line. RUN/pi/ holds the Pi side: home/ (Pi's agent directory and its session), session.jsonl (a copy),
+rpc.jsonl (the RPC stream both ways), driver.jsonl (each message's hand-over, each request's record and, with
+--attach-views, each bash call's attached images), requests.jsonl (the model proxy's), first-request.json, stderr.log.
 meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
 prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
@@ -172,6 +175,15 @@ PI_AGENTS_MD = [
      "  with a `yield_time_ms` longer than its motions, it all comes back at once. `python -m robot run` programs report\n",
      "- **A command returns when it ends,** with all of its output (or at its time limit). `python -m robot run` programs report\n"),
 ]
+# --attach-views: the [views] bullet of PI_AGENTS_MD, changed only where it says to open the paths with read
+PI_ATTACH_VIEWS_MD = (
+    "- **A command's images come back as files.** A program that showed images prints\n"
+    "  `[views] [\"/path/a.png\", ...]` (one JSON list) as it exits; open them with the `read` tool (a PNG comes back\n"
+    "  as an image; several `read` calls can go in one step). Viewing them costs another round trip.\n",
+    "- **A command's images come back with it.** A program that showed images prints\n"
+    "  `[views] [\"/path/a.png\", ...]` (one JSON list) as it exits, and the images come back with that call's "
+    "result,\n"
+    "  in that order (at most {n} a call; a line names any path not attached, which the `read` tool opens).\n")
 PI_YIELD_BULLET = re.compile(r"- \*\*Give every kernel call a long `yield_time_ms` \(60000\)\.\*\*[^\n]*\n(?:  [^\n]*\n)*")
 
 REAL_WORLD = (
@@ -613,7 +625,7 @@ instead:
 def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, streams_fps: float = 0.0,
               advice: bool = False, program_messages: bool = True, guidance: bool = True,
               time_facts: bool = True, sim: str | None = None, push: bool = True, staggered: bool = False,
-              playbook: bool = False, pi: bool = False) -> str:
+              playbook: bool = False, pi: bool = False, attach_views: int = 0) -> str:
     """agent_run.py's AGENTS.md, for the cell: the real world paragraph, the cell's one Python, no GPU, two sockets,
     then a short section on deciding (BEFORE_YOU_ACT; guidance=False leaves it out) and the cell's description
     (docs/REAL_CELL.md) before the manual. advice=True adds the older, longer section on how to work on the real robot
@@ -623,7 +635,9 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
     action gets it (ACTIONS_WAIT). staggered (needs push): actions are queued behind the running one (ACTIONS_STAGGER).
     playbook: docs/AGENT_PLAYBOOK.md after those sections, a worked guide to the kernel and the queue from the runs
     that went best (for models that need more than the sections give). pi: for Pi (--agent pi): the bash time
-    limit's line (agent_run.py's PI_TIMEOUT_LINE), and PI_AGENTS_MD where the text names Codex or its tools."""
+    limit's line (agent_run.py's PI_TIMEOUT_LINE), and PI_AGENTS_MD where the text names Codex or its tools.
+    attach_views (pi, --attach-views): the images of a command's [views] line come with its result, at most this many
+    (PI_ATTACH_VIEWS_MD); 0, the default: the text is as without it."""
     clock = sim or "realtime"
     text = ar.render_agents_md(instruction, False, wall_h, started, None, clock, memory, pi=pi)
     world = ar.WORLD[clock]
@@ -668,6 +682,10 @@ def agents_md(instruction: str, wall_h: float, started: str, memory: tuple, stre
             assert old in text, old
             text = text.replace(old, new)
         text = PI_YIELD_BULLET.sub("", text)
+        if attach_views and time_facts:
+            old, new = PI_ATTACH_VIEWS_MD
+            assert text.count(old) == 1, old
+            text = text.replace(old, new.replace("{n}", str(attach_views)))
         assert "yield_time_ms" not in text and "Codex" not in text and "view_image" not in text
     return text
 
@@ -689,13 +707,13 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
-                 pi: bool = False, prune: tuple = (20, 4)) -> list:
+                 pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
     command shell and its extensions: Pi's own bash runs commands here, as Codex does in one layer, and the
     extensions are PI_EXTENSIONS, with their settings in the environment (prune: --prune-images and --prune-keep,
-    for pi_context.js)."""
+    for pi_context.js; attach_views: --attach-views-max, for pi_views.js, when --attach-views put it in the list)."""
     if pi:
         saved = ar.PI_MODULES
         ar.PI_MODULES = PI_MODULES
@@ -718,6 +736,8 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
         env = {"ORA_PI_TEMPERATURE": str(PI_PROFILE["temperature"]), "ORA_PI_PRUNE_AFTER": str(prune[0]),
                "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
                "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
+        if "pi_views.js" in PI_EXTENSIONS:
+            env["ORA_PI_ATTACH_VIEWS_MAX"] = str(attach_views)
         a = a[:i] + binds + a[i:i + 1] + [x for k_, v in env.items() for x in ("--setenv", k_, v)] + a[i + 1:]
         standin = False                                  # its own probe, bound above
     else:
@@ -1223,7 +1243,7 @@ class ActionEvents:
 
 # ------------------------------------------------------------------------------------------------ the episode
 def main():
-    global PI_PROFILE                                    # --pi-profile chooses it
+    global PI_PROFILE, PI_EXTENSIONS                     # --pi-profile chooses it; --attach-views adds pi_views.js
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", choices=sorted(real_yam.TASKS), help="a real-cell task (tasks/real_yam.py)")
     ap.add_argument("--sim", metavar="SCENE", help="instead of the cell: a simulated station running this task's scene "
@@ -1316,6 +1336,11 @@ def main():
                          "request, scripts/agent/pi_context.js; 0: never)")
     ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
                     "always, the newest monitor* image)")
+    ap.add_argument("--attach-views", action="store_true",
+                    help="--agent pi: the images a bash command's [views] line names come back with that command's "
+                         "result (scripts/agent/pi_views.js), instead of a read call each; AGENTS.md says so")
+    ap.add_argument("--attach-views-max", type=int, default=4, metavar="N",
+                    help="--attach-views: at most N images per result (the rest stay as paths; default %(default)s)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
@@ -1347,6 +1372,13 @@ def main():
     a.endpoint = a.endpoint or PI_PROFILE["endpoint"]
     a.key_file = a.key_file or PI_PROFILE["key_file"]
     a.key_name = a.key_name or PI_PROFILE["key_name"]
+    if a.attach_views and not pi:
+        ap.error("--attach-views is Pi's (--agent pi)")
+    if a.attach_views and a.attach_views_max < 1:
+        ap.error("--attach-views-max: at least 1")
+    attach_views = a.attach_views_max if a.attach_views else 0
+    if attach_views:
+        PI_EXTENSIONS = PI_EXTENSIONS + ["pi_views.js"]
     if pi and (a.exec or a.effort or a.llm_model or tier):
         ap.error("--agent pi runs the provider profile PI_PROFILE in RPC mode: no --exec, --effort, --llm-model or "
                  "service tier")
@@ -1365,7 +1397,7 @@ def main():
     if a.print:
         print(agents_md(instruction, a.wall_h, "<launch time, UTC>", memory, a.streams_fps, a.advice, not a.exec,
                         not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                        playbook=a.playbook, pi=pi))
+                        playbook=a.playbook, pi=pi, attach_views=attach_views))
         if a.print == "all" and pi:
             print("\n" + "=" * 100 + "\nPi: " + " ".join(pi_argv()) + "\n\nsettings.json:\n" +
                   json.dumps(pi_settings(a.pi_retries), indent=1) + "\n\nmodels.json:\n" +
@@ -1480,6 +1512,8 @@ def main():
                                     "driver": "scripts/agent/pi_driver.py"} if steer else None,
                        "images": {"prune_after": a.prune_images, "keep": a.prune_keep,
                                   "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"},
+                       "attach_views": {"on": bool(attach_views), "max": attach_views or None,
+                                        "how": "pi_views.js: tool_result, images appended" if attach_views else None},
                        "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False}} if pi else
                {"codex": {"version": ar.codex_version(), "model": llm["model"], "reasoning_effort": llm["effort"],
                           "service_tier": tier or "default", "login": os.path.dirname(ar.CODEX_AUTH),
@@ -1551,7 +1585,7 @@ def main():
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
                             a.agent in ("standin", "pi-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
-                            prune=(a.prune_images, a.prune_keep))
+                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -1573,7 +1607,7 @@ def main():
         with open(os.path.join(ws, "AGENTS.md"), "w") as f:
             f.write(agents_md(instruction, a.wall_h, ar.utc(t_agent) + " UTC", memory, a.streams_fps, a.advice,
                               not a.exec, not a.no_guidance, not a.no_time_facts, sim=clock, push=push, staggered=a.staggered,
-                              playbook=a.playbook, pi=pi))
+                              playbook=a.playbook, pi=pi, attach_views=attach_views))
         meta["agents_md"] = {"sha256": hashlib.sha256(open(os.path.join(ws, "AGENTS.md"), "rb").read()).hexdigest(),
                              "bytes": os.path.getsize(os.path.join(ws, "AGENTS.md"))}
         for gd in (None, history):
@@ -1719,6 +1753,7 @@ def main():
                             "operator_messages": stats["operator_messages"],
                             "program_events": stats["program_events"],
                             "action_pushes": action_events.log if action_events is not None else None,
+                            "pi_views": stats["views"] if attach_views else None,
                             "deliveries": delivery_summary(stats["operator_messages"] + stats["program_events"],
                                                            action_events.log if action_events is not None else [])}
                            if driver is not None else {}))
