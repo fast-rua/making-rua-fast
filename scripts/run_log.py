@@ -18,7 +18,11 @@ episode, park and check included):
 RUN/timeline.jsonl and RUN/TIMELINE.md: what happened, in time order, from
 - the agent: Codex's own session record (codex/home/sessions/**/rollout-*.jsonl, a start and end time for every item):
   the prompt, the operator's messages, its messages and reasoning summaries, every command (start, duration, exit
-  code, output), the images it viewed, file changes, compactions, turns and token use
+  code, output), the images it viewed, file changes, compactions, turns and token use; or, for --agent pi, Pi's
+  session (pi/session.jsonl, else pi/home/sessions/**/*.jsonl): the prompt, the messages the driver pushed (action
+  reports, program and operator messages, with how each was handed over), its messages and thinking, every tool call
+  (bash with its duration and output, read, write, edit), token use per model call; and the driver's log
+  (pi/driver.jsonl): runs started and ended, and each model request (its messages, images kept and removed, bytes)
 - the program host (logs/program-host.jsonl): every program started and how it ended
 - robotd (RUN/robotd/requests.jsonl): the commands to the arms and grippers with their results, refusals, IK queries,
   park, release, finish; and any request that failed
@@ -240,6 +244,89 @@ def agent_events(run: str) -> list:
     return ev
 
 
+def _pi_session(run: str) -> str | None:
+    path = os.path.join(run, "pi", "session.jsonl")
+    if os.path.exists(path):
+        return path
+    found = sorted(glob.glob(os.path.join(run, "pi", "home", "sessions", "**", "*.jsonl"), recursive=True))
+    return found[-1] if found else None
+
+
+def pi_events(run: str) -> list:
+    """--agent pi: the agent's items from Pi's session file (an entry's timestamp is when it was written: a reply's
+    end, a tool's end), and the driver's runs and model requests (pi/driver.jsonl)."""
+    ev, calls, prompt_seen = [], {}, False
+    path = _pi_session(run)
+    for line in open(path, errors="replace") if path else []:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        wall = _utc_s(d.get("timestamp"))
+        if d.get("type") == "custom_message":
+            info = (d.get("details") or {}).get("ora_async_pi") or {}
+            kind = "pushed" if d.get("customType") == "ora-async-pi.report" else "harness"
+            ev.append({"wall": wall, "src": "agent", "kind": kind, "text": _text(d.get("content")),
+                       "source": info.get("source"), "phase": info.get("phase"), "report": info.get("id"),
+                       "images": info.get("images")})
+            continue
+        if d.get("type") != "message":
+            continue
+        m = d.get("message") or {}
+        role, content = m.get("role"), m.get("content")
+        if role == "user":
+            ev.append({"wall": wall, "src": "agent", "kind": "operator" if prompt_seen else "prompt",
+                       "text": _text(content)})
+            prompt_seen = True
+        elif role == "assistant":
+            u = m.get("usage") or {}
+            for c in content if isinstance(content, list) else []:
+                if c.get("type") == "thinking" and (c.get("thinking") or "").strip():
+                    ev.append({"wall": wall, "src": "agent", "kind": "reasoning", "text": c.get("thinking")})
+                elif c.get("type") == "text" and (c.get("text") or "").strip():
+                    ev.append({"wall": wall, "src": "agent", "kind": "message", "text": c.get("text")})
+                elif c.get("type") == "toolCall":
+                    calls[c.get("id")] = c
+            ev.append({"wall": wall, "src": "agent", "kind": "model reply", "stop": m.get("stopReason"),
+                       "usage": {k: u.get(k) for k in ("input", "output", "cacheRead", "reasoning", "totalTokens")},
+                       "error": m.get("errorMessage")})
+        elif role == "toolResult":
+            call = calls.get(m.get("toolCallId")) or {}
+            args = call.get("arguments") or {}
+            dur = (m.get("durationMs") or 0) / 1000.0
+            out = _text(content)
+            e = {"wall": (wall or 0) - dur, "src": "agent", "dur_s": round(dur, 3), "tool": m.get("toolName"),
+                 "error": bool(m.get("isError"))}
+            name = m.get("toolName")
+            if name == "bash":
+                e.update(kind="command", command=args.get("command"), exit_code=1 if m.get("isError") else 0,
+                         output_tail=out[-4000:], output_chars=len(out), timeout=args.get("timeout"))
+            elif name == "read" and str(args.get("path") or "").lower().endswith((".png", ".jpg", ".jpeg")):
+                e.update(kind="image", path=args.get("path"))
+            elif name in ("write", "edit"):
+                e.update(kind="file change", changes=[{"path": args.get("path"), "kind": name}], output_tail=out[-500:])
+            else:
+                e.update(kind=f"tool {name}", text=json.dumps(args)[:300], output_tail=out[-1000:])
+            ev.append(e)
+    drv = os.path.join(run, "pi", "driver.jsonl")
+    for line in open(drv, errors="replace") if os.path.exists(drv) else []:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        t = d.get("type")
+        if t == "agent_start":
+            ev.append({"wall": d["wall"], "src": "agent", "kind": "turn started", "run": d.get("run")})
+        elif t == "agent_end":
+            ev.append({"wall": d["wall"], "src": "agent", "kind": "turn ended", "run": d.get("run")})
+        elif t == "request":
+            ev.append({"wall": d["wall"], "src": "agent", "kind": "request", "seq": d.get("seq"),
+                       "messages": d.get("messages"), "images_kept": d.get("images_kept"),
+                       "images_removed": d.get("images_removed"), "bytes": d.get("bytes"),
+                       "carries_new": d.get("carries_new")})
+    return ev
+
+
 def program_events(run: str) -> list:
     path = os.path.join(run, "logs", "program-host.jsonl")
     ev, names = [], {}
@@ -368,6 +455,18 @@ def _md_line(e: dict, t0: float) -> str | None:
                     f"{u.get('cached_input_tokens')}, out {u.get('output_tokens')})")
         if k == "turn started":
             return f"{stamp}  agent     turn started"
+        if k == "pushed":
+            how = {"turn_end": "into the running turn", "before_settle": "into the running turn",
+                   "idle": "starting a turn"}.get(e.get("phase"), e.get("phase"))
+            imgs = f" (+{len(e['images'])} image)" if e.get("images") else ""
+            return f"{stamp}  PUSHED    [{e.get('source')}, {how}] {_clip(e.get('text'), 300)}{imgs}"
+        if k == "request":
+            return (f"{stamp}  agent     model request {e.get('seq')}: {e.get('messages')} messages, images "
+                    f"{e.get('images_kept')} kept / {e.get('images_removed')} removed, {e.get('bytes')} bytes")
+        if k == "model reply":
+            u = e.get("usage") or {}
+            return (f"{stamp}  agent     reply ({e.get('stop')}; tokens in {u.get('input')}, out {u.get('output')})"
+                    + (f": {_clip(e.get('error'), 200)}" if e.get("error") else ""))
         return f"{stamp}  agent     {k}: {_clip(e.get('text') or e.get('raw'), 200)}"
     if src == "queue":
         who = f"#{e['id']} {e.get('name')}" if e.get("id") is not None else ""
@@ -396,7 +495,8 @@ def _md_line(e: dict, t0: float) -> str | None:
 
 
 def timeline(run: str, meta: dict) -> int:
-    ev = agent_events(run) + program_events(run) + robot_events(run) + queue_events(run)
+    ev = (pi_events(run) if meta.get("pi") else agent_events(run)) + program_events(run) + robot_events(run) + \
+        queue_events(run)
     ev = [e for e in ev if e.get("wall")]
     ev.sort(key=lambda e: e["wall"])
     t0 = _utc_s(meta.get("started_utc")) or (ev[0]["wall"] if ev else time.time())
@@ -405,6 +505,10 @@ def timeline(run: str, meta: dict) -> int:
             f.write(json.dumps({"t": round(e["wall"] - t0, 3), "utc": _iso(e["wall"]), **e}, default=str) + "\n")
     os.replace(os.path.join(run, "timeline.jsonl.tmp"), os.path.join(run, "timeline.jsonl"))
     c = meta.get("codex") or {}
+    if meta.get("pi"):
+        p = meta["pi"]
+        c = {"model": p.get("model"), "reasoning_effort": (p.get("request_shape") or {}).get("reasoning_effort"),
+             "service_tier": p.get("endpoint"), "version": f"Pi {p.get('version')}"}
     win = {}
     try:
         win = json.load(open(os.path.join(run, "robotd", "WINDOW.json")))
@@ -422,7 +526,8 @@ def timeline(run: str, meta: dict) -> int:
             f"- notes: {meta.get('notes')}",
             "",
             "Times are from the episode's start. The details of every line (whole commands, output, specs, results) "
-            "are in timeline.jsonl; Codex's own record is codex/home/sessions/; the code at every step is in "
+            "are in timeline.jsonl; the agent's own record is codex/home/sessions/ (Codex) or pi/session.jsonl "
+            "(Pi); the code at every step is in "
             "workspace.git; robotd's commands and 250 Hz ticks are in robotd/; the cameras are in witness/ and the "
             "video.",
             "", "```"]
