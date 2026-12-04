@@ -129,11 +129,14 @@ class PiDriver:
                       "views": {"calls": 0, "images": 0, "bytes": 0, "skipped": 0, "over": 0},
                       "context": {"requests": 0, "events": [], "errors": 0}}
         self.on_event = None
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
 
     # ---- the wire
     def _log(self, f, obj: dict):
         with self.wlock:
+            if f.closed:                           # after close(): what Pi still says goes unlogged
+                return
             f.write(json.dumps(obj, default=str) + "\n")
             f.flush()
 
@@ -142,8 +145,9 @@ class PiDriver:
         with self.wlock:
             self.p.stdin.write(line.encode())
             self.p.stdin.flush()
-            self.raw.write(json.dumps({"wall": round(time.time(), 3), "out": _strip(msg)}) + "\n")
-            self.raw.flush()
+            if not self.raw.closed:
+                self.raw.write(json.dumps({"wall": round(time.time(), 3), "out": _strip(msg)}) + "\n")
+                self.raw.flush()
 
     def request(self, msg: dict, timeout: float | None = None) -> dict:
         """An RPC command and its response's data (raises on an error response or none in time)."""
@@ -458,17 +462,22 @@ class PiDriver:
         with self.lock:
             return [r["rec"] for r in self.reports.values() if r["id"] not in self.persisted]
 
-    def close(self):
+    def close(self, wait_s: float = 5.0):
+        """Close Pi's stdin (Pi exits), wait up to wait_s for its stdout to end (the reader logs its last lines),
+        then close the logs. A reader still running then (Pi slow to exit) logs nothing more."""
         with self.lock:
             self.closing = True
         lost = self.undelivered()
         self.stats["undelivered"] = [{"report": x["report"], "source": x["source"], "received": x["received"]}
                                      for x in lost]
         self._note("close", undelivered=[x["report"] for x in lost])
-        try:
-            self.p.stdin.close()
-        except OSError:
-            pass
+        with self.wlock:                           # not while a reply to a pull is being written
+            try:
+                self.p.stdin.close()
+            except OSError:
+                pass
+        if self.reader is not threading.current_thread():
+            self.reader.join(wait_s)
         with self.wlock:
             self.events.close()
             self.raw.close()

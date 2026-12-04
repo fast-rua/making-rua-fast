@@ -63,6 +63,7 @@ class FakePi:
         self.commands = []
         self.returncode = None
         self.workers = []
+        self.exit_lines, self.exit_s = 0, 0.0      # on stdin's end: this many lines over exit_s, then stdout ends
         threading.Thread(target=self._read, daemon=True).start()
 
     # ---- the wire
@@ -96,6 +97,9 @@ class FakePi:
                             "data": {"steering": [], "followUp": []}})
             elif t in ("steer", "follow_up"):
                 raise AssertionError(f"the driver used Pi's {t} queue")
+        for i in range(self.exit_lines):        # Pi's last words as it exits (late events, a shutdown notice)
+            time.sleep(self.exit_s / max(1, self.exit_lines))
+            self._emit({"type": "exit_note", "n": i})
         self.returncode = 0
         try:
             self._out.close()
