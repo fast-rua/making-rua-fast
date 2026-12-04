@@ -9,15 +9,29 @@ from __future__ import annotations
 import numpy as np
 
 
+def camera_sizes(spec: str | None) -> dict:
+    """YAM_CAMERA_SIZE "front=1280x720,top=640x480": a camera's colour and depth size (default 640x480)."""
+    out = {}
+    for part in (spec or "").split(","):
+        if part.strip():
+            name, wh = part.split("=")
+            w, h = wh.lower().split("x")
+            out[name.strip()] = (int(w), int(h))
+    return out
+
+
 class RealSenseRig:
-    def __init__(self, serials: dict, width=640, height=480, fps=30):
+    def __init__(self, serials: dict, width=640, height=480, fps=30, sizes: dict | None = None):
+        import os
         import pyrealsense2 as rs
         self.rs, self.pipes, self.aligns = rs, {}, {}
+        sizes = camera_sizes(os.environ.get("YAM_CAMERA_SIZE")) if sizes is None else sizes
         for name, serial in serials.items():
+            w, h = sizes.get(name, (width, height))
             cfg = rs.config()
             cfg.enable_device(serial)
-            cfg.enable_stream(rs.stream.color, width, height, rs.format.rgb8, fps)
-            cfg.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
+            cfg.enable_stream(rs.stream.color, w, h, rs.format.rgb8, fps)
+            cfg.enable_stream(rs.stream.depth, w, h, rs.format.z16, fps)
             pipe = rs.pipeline()
             profile = pipe.start(cfg)
             scale = profile.get_device().first_depth_sensor().get_depth_scale()
