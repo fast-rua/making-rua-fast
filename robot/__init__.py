@@ -186,7 +186,9 @@ class Snapshot:
 
 class Result:
     """status: done | stopped (a condition fired) | replaced | timeout | aborted; reason: why (a condition's name,
-    'reached', 'stalled', 'max_travel', 'cannot_track', ...); at: state when it ended."""
+    'reached', 'short', 'blocked', 'stalled', 'max_travel', 'cannot_track', ...); at: state when it ended.
+    end_error: per arm, the measured TCP against the move's commanded end ({"m", "dx", "dy", "dz", "short_along_m",
+    "clipped"}; moves and paths only)."""
 
     def __init__(self, d):
         self.raw = d
@@ -198,6 +200,7 @@ class Result:
         self.at = Snapshot(d.get("at") or {})
         g = d.get("goal")                       # with free=: the full pose(s) chosen
         self.goal = None if g is None else {a: np.asarray(v) for a, v in g.items()}
+        self.end_error = d.get("end_error")     # arm -> the measured TCP against the commanded end
 
     @property
     def ok(self):
@@ -206,6 +209,10 @@ class Result:
     def __repr__(self):
         extra = f", width={self.width:.4f}" if self.width is not None else ""
         extra += ", closed on nothing" if self.empty else ""
+        for a, e in (self.end_error or {}).items():
+            name = f"{a} " if len(self.end_error) > 1 else ""
+            extra += (f", {name}off {e['m'] * 1000:.0f} mm [dx {e['dx'] * 1000:+.0f}, dy {e['dy'] * 1000:+.0f}, "
+                      f"dz {e['dz'] * 1000:+.0f}]")
         return f"Result({self.op} {self.status}: {self.reason}, {self.duration:.2f}s{extra})"
 
 
