@@ -1,0 +1,2564 @@
+{
+ "ora_commit": "ad39f728e9a115f4816f291d2416a262864e770a",
+ "written_by": "scripts/dev/stack_bowls_fixtures.py",
+ "vessels": {
+  "bowl": {
+   "item": {
+    "name": "white_bowl",
+    "shape": "bowl",
+    "rim_radius_m": 0.04,
+    "base_radius_m": 0.022,
+    "height_m": 0.036,
+    "wall_m": 0.0025,
+    "floor_m": 0.01,
+    "mass_kg": 0.06,
+    "material": "ceramic_white"
+   },
+   "parts": [
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": true,
+     "collides": false,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": null,
+     "mesh": {
+      "vertices": 194,
+      "faces": 384,
+      "sha256": "0c6f89c0f1d6b289cd8cc514f061aaab37a0834847efa0dfd63a6880022c7dd3"
+     }
+    },
+    {
+     "kind": "cylinder",
+     "size": [
+      0.022,
+      0.005,
+      0.0
+     ],
+     "pos": [
+      0.0,
+      0.0,
+      -0.012999999999999998
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.47968285431119917,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9876883405951378,
+      0.0,
+      0.0,
+      0.15643446504023087
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749474
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8910065241883679,
+      0.0,
+      0.0,
+      0.45399049973954675
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8090169943749475,
+      0.0,
+      0.0,
+      0.5877852522924731
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.0,
+      0.0,
+      0.7071067811865475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.5877852522924731,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.4539904997395468,
+      0.0,
+      0.0,
+      0.8910065241883678
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.30901699437494745,
+      0.0,
+      0.0,
+      0.9510565162951535
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.15643446504023092,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      6.123233995736766e-17,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.1564344650402308,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.30901699437494734,
+      0.0,
+      0.0,
+      0.9510565162951536
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.4539904997395467,
+      0.0,
+      0.0,
+      0.8910065241883679
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.587785252292473,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.7071067811865475,
+      0.0,
+      0.0,
+      0.7071067811865476
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8090169943749473,
+      0.0,
+      0.0,
+      0.5877852522924732
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8910065241883678,
+      0.0,
+      0.0,
+      0.45399049973954686
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9876883405951377,
+      0.0,
+      0.0,
+      0.15643446504023098
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.026015857284440048,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7f6a0905c0bfebd29c5f406c4c415625368dfb1840bdab049476d6fd0bb0bf01"
+     }
+    }
+   ],
+   "nesting_step_m": 0.01
+  },
+  "bowl upside down": {
+   "item": {
+    "name": "white_bowl",
+    "shape": "bowl",
+    "rim_radius_m": 0.04,
+    "base_radius_m": 0.022,
+    "height_m": 0.036,
+    "wall_m": 0.0025,
+    "floor_m": 0.01,
+    "mass_kg": 0.06,
+    "material": "ceramic_white",
+    "upside_down": true
+   },
+   "parts": [
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": true,
+     "collides": false,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": null,
+     "mesh": {
+      "vertices": 194,
+      "faces": 384,
+      "sha256": "b199943c06c9f938c28556a340a2dc1364d6f8d60d645cea3c40153d3c040d8e"
+     }
+    },
+    {
+     "kind": "cylinder",
+     "size": [
+      0.022,
+      0.005,
+      0.0
+     ],
+     "pos": [
+      0.0,
+      0.0,
+      0.012999999999999998
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.48387903024243956,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9876883405951378,
+      0.0,
+      0.0,
+      0.15643446504023087
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749474
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8910065241883679,
+      0.0,
+      0.0,
+      0.45399049973954675
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8090169943749475,
+      0.0,
+      0.0,
+      0.5877852522924731
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.0,
+      0.0,
+      0.7071067811865475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.5877852522924731,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.4539904997395468,
+      0.0,
+      0.0,
+      0.8910065241883678
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.30901699437494745,
+      0.0,
+      0.0,
+      0.9510565162951535
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.15643446504023092,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      6.123233995736766e-17,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.1564344650402308,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.30901699437494734,
+      0.0,
+      0.0,
+      0.9510565162951536
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.4539904997395467,
+      0.0,
+      0.0,
+      0.8910065241883679
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.587785252292473,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.7071067811865475,
+      0.0,
+      0.0,
+      0.7071067811865476
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8090169943749473,
+      0.0,
+      0.0,
+      0.5877852522924732
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8910065241883678,
+      0.0,
+      0.0,
+      0.45399049973954686
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9876883405951377,
+      0.0,
+      0.0,
+      0.15643446504023098
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.025806048487878024,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "7a8d9fbb04278d3b2f365be5f5598f7430dde2d4d67f329deebe227c45435ff5"
+     }
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      0.03721681246650753,
+      0.0,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.7071067811865476,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      0.026316260469215515,
+      0.02631626046921551,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.5000000000000001,
+      0.5,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      2.278872513078788e-18,
+      0.03721681246650753,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      4.329780281177467e-17,
+      0.7071067811865476,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      -0.02631626046921551,
+      0.026316260469215515,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      -0.5,
+      0.5000000000000001,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      -0.03721681246650753,
+      4.557745026157576e-18,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      -0.7071067811865476,
+      8.659560562354934e-17,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      -0.026316260469215518,
+      -0.02631626046921551,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      -0.5000000000000001,
+      -0.5,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      -6.836617539236363e-18,
+      -0.03721681246650753,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      -1.29893408435324e-16,
+      -0.7071067811865476,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "capsule",
+     "size": [
+      0.00125,
+      0.015415708471923497,
+      0.0
+     ],
+     "pos": [
+      0.026316260469215508,
+      -0.026316260469215518,
+      -0.016749999999999998
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.4999999999999999,
+      -0.5000000000000001,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    }
+   ],
+   "nesting_step_m": 0.01
+  },
+  "cup 1": {
+   "item": {
+    "name": "blue_cup",
+    "shape": "cup",
+    "rim_radius_m": 0.038,
+    "base_radius_m": 0.033,
+    "height_m": 0.08,
+    "wall_m": 0.003,
+    "material": "glossy_blue",
+    "mass_kg": 0.06
+   },
+   "parts": [
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": true,
+     "collides": false,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": null,
+     "mesh": {
+      "vertices": 194,
+      "faces": 384,
+      "sha256": "959671f244825616417ad01090fd35b1fca4b350f15d67d932842ed797f12d34"
+     }
+    },
+    {
+     "kind": "cylinder",
+     "size": [
+      0.033,
+      0.0015,
+      0.0
+     ],
+     "pos": [
+      0.0,
+      0.0,
+      -0.0385
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.16842105263157894,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9876883405951378,
+      0.0,
+      0.0,
+      0.15643446504023087
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749474
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8910065241883679,
+      0.0,
+      0.0,
+      0.45399049973954675
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8090169943749475,
+      0.0,
+      0.0,
+      0.5877852522924731
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.0,
+      0.0,
+      0.7071067811865475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.5877852522924731,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.4539904997395468,
+      0.0,
+      0.0,
+      0.8910065241883678
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.30901699437494745,
+      0.0,
+      0.0,
+      0.9510565162951535
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.15643446504023092,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      6.123233995736766e-17,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.1564344650402308,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.30901699437494734,
+      0.0,
+      0.0,
+      0.9510565162951536
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.4539904997395467,
+      0.0,
+      0.0,
+      0.8910065241883679
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.587785252292473,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.7071067811865475,
+      0.0,
+      0.0,
+      0.7071067811865476
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8090169943749473,
+      0.0,
+      0.0,
+      0.5877852522924732
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8910065241883678,
+      0.0,
+      0.0,
+      0.45399049973954686
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9876883405951377,
+      0.0,
+      0.0,
+      0.15643446504023098
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04157894736842105,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "f891647e38e3332c168ab02b3ca1214b957c6c28961214e790f5dc73eb204d72"
+     }
+    }
+   ],
+   "nesting_step_m": null
+  },
+  "cup 2": {
+   "item": {
+    "name": "green_cup",
+    "shape": "cup",
+    "rim_radius_m": 0.032,
+    "base_radius_m": 0.0275,
+    "height_m": 0.068,
+    "wall_m": 0.003,
+    "material": "glossy_green",
+    "mass_kg": 0.045
+   },
+   "parts": [
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": true,
+     "collides": false,
+     "mass_share": 0.0,
+     "wall": false,
+     "friction": null,
+     "mesh": {
+      "vertices": 194,
+      "faces": 384,
+      "sha256": "e51a08edf750e0d538392ceee01e9d67bff0966ba3795661a5dbe1bff743c4e5"
+     }
+    },
+    {
+     "kind": "cylinder",
+     "size": [
+      0.0275,
+      0.0015,
+      0.0
+     ],
+     "pos": [
+      0.0,
+      0.0,
+      -0.0325
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.16634831088129834,
+     "wall": false,
+     "friction": 0.5,
+     "mesh": null
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9876883405951378,
+      0.0,
+      0.0,
+      0.15643446504023087
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749474
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8910065241883679,
+      0.0,
+      0.0,
+      0.45399049973954675
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.8090169943749475,
+      0.0,
+      0.0,
+      0.5877852522924731
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.7071067811865476,
+      0.0,
+      0.0,
+      0.7071067811865475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.5877852522924731,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.4539904997395468,
+      0.0,
+      0.0,
+      0.8910065241883678
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.30901699437494745,
+      0.0,
+      0.0,
+      0.9510565162951535
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      0.15643446504023092,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      6.123233995736766e-17,
+      0.0,
+      0.0,
+      1.0
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.1564344650402308,
+      0.0,
+      0.0,
+      0.9876883405951378
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.30901699437494734,
+      0.0,
+      0.0,
+      0.9510565162951536
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.4539904997395467,
+      0.0,
+      0.0,
+      0.8910065241883679
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.587785252292473,
+      0.0,
+      0.0,
+      0.8090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.7071067811865475,
+      0.0,
+      0.0,
+      0.7071067811865476
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8090169943749473,
+      0.0,
+      0.0,
+      0.5877852522924732
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.8910065241883678,
+      0.0,
+      0.0,
+      0.45399049973954686
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9510565162951535,
+      0.0,
+      0.0,
+      0.3090169943749475
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    },
+    {
+     "kind": "mesh",
+     "size": [],
+     "pos": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "quat": [
+      -0.9876883405951377,
+      0.0,
+      0.0,
+      0.15643446504023098
+     ],
+     "seen": false,
+     "collides": true,
+     "mass_share": 0.04168258445593508,
+     "wall": true,
+     "friction": 0.5,
+     "mesh": {
+      "vertices": 8,
+      "faces": 0,
+      "sha256": "172c3c197092dc93dbd25a6eda3708f83b9d9a28cf472bcf25bb6c15993863e1"
+     }
+    }
+   ],
+   "nesting_step_m": null
+  }
+ },
+ "constants": {
+  "SECTORS_SEEN": 48,
+  "WALL_WEDGES": 20,
+  "RIM_CAPSULES": 8,
+  "WALL_ABOVE_BASE_M": 0.001,
+  "VESSEL_FRICTION": 0.5,
+  "HIDDEN_GROUP": 3,
+  "WALL_CONTYPE": 2,
+  "WALL_CONAFFINITY": 1
+ },
+ "front_camera": {
+  "spec": {
+   "position_m": [
+    0.06,
+    0.09,
+    0.98
+   ],
+   "look_at_m": [
+    0.43,
+    0.01,
+    -0.09
+   ],
+   "up_hint": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "table_top_z_m": -0.093,
+  "raised": {
+   "position_m": [
+    0.06,
+    0.09,
+    1.073
+   ],
+   "look_at_m": [
+    0.43,
+    0.01,
+    0.0030000000000000027
+   ],
+   "up_hint": [
+    1.0,
+    0.0,
+    0.0
+   ]
+  },
+  "fovy_deg": 42.0,
+  "size_px": [
+   848,
+   480
+  ],
+  "K": [
+   [
+    625.2213755265124,
+    0.0,
+    424.0
+   ],
+   [
+    0.0,
+    625.2213755265124,
+    240.0
+   ],
+   [
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "T": [
+   [
+    0.0,
+    -0.9453717163301167,
+    0.32599435265514837,
+    0.06
+   ],
+   [
+    -0.9972166598188892,
+    -0.024305570054174816,
+    -0.070485265438951,
+    0.09
+   ],
+   [
+    0.07455825493973005,
+    -0.3250869994745881,
+    -0.9427404252459695,
+    1.073
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ]
+ }
+}

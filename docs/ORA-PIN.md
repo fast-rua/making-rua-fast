@@ -1,8 +1,11 @@
 # ORA as a pinned library
 
-The `stack_bowls` task (docs/SPEC.md, 3.4) takes its bowls, their seeded start places and its scoring from ORA's
-YAM physics cell. This page says which ORA, how it is installed, what is imported from it, what is ported from it, and
-how the ported bowls collide here.
+The `stack_bowls` task (docs/SPEC.md, 3.4) took its bowls, their seeded start places and its scoring from ORA's
+YAM physics cell. Since 2026-12-04 it no longer reads the pin: they are this repository's own copy of ORA's at the pin
+(`tasks/stack_bowls_ora.py`), and `tests/test_stack_bowls.py` compares the copy and the ports below with fixtures ORA
+wrote at the pin (`tests/data/stack_bowls/`), not with a checkout. What this page says about the task's imports and its
+check is how it stood before. This page says which ORA, how it is installed, what is imported from it, what is ported
+from it, and how the ported bowls collide here.
 
 ## The pin
 

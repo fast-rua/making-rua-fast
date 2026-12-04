@@ -1,0 +1,1952 @@
+{
+ "ora_commit": "ad39f728e9a115f4816f291d2416a262864e770a",
+ "written_by": "scripts/dev/stack_bowls_fixtures.py",
+ "table_top_z_m": -0.093,
+ "instruction": "Stack the three bowls into one pile: each bowl upright inside the one below and centred on it, the lowest flat on the table. When it is done, bring both arms back to where they started.",
+ "task": {
+  "contract": "stack_bowls",
+  "bowls": [
+   "white_bowl",
+   "blue_bowl",
+   "orange_bowl"
+  ],
+  "arms_back": true
+ },
+ "objects": [
+  {
+   "name": "white_bowl",
+   "shape": "bowl",
+   "rim_radius_m": 0.04,
+   "base_radius_m": 0.022,
+   "height_m": 0.036,
+   "wall_m": 0.0025,
+   "floor_m": 0.01,
+   "mass_kg": 0.06,
+   "material": "ceramic_white"
+  },
+  {
+   "name": "blue_bowl",
+   "shape": "bowl",
+   "rim_radius_m": 0.04,
+   "base_radius_m": 0.022,
+   "height_m": 0.036,
+   "wall_m": 0.0025,
+   "floor_m": 0.01,
+   "mass_kg": 0.06,
+   "material": "ceramic_blue"
+  },
+  {
+   "name": "orange_bowl",
+   "shape": "bowl",
+   "rim_radius_m": 0.04,
+   "base_radius_m": 0.022,
+   "height_m": 0.036,
+   "wall_m": 0.0025,
+   "floor_m": 0.01,
+   "mass_kg": 0.06,
+   "material": "ceramic_orange"
+  }
+ ],
+ "seeds": {
+  "0": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2725,
+      -0.0771,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2691,
+      0.0908,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1803,
+      -0.0021,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "1": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2096,
+      0.1112,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2361,
+      -0.0015,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.3495,
+      0.0127,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "2": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.1924,
+      -0.1328,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2478,
+      0.0339,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.2875,
+      -0.077,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "3": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2324,
+      0.0142,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.1868,
+      0.117,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.2574,
+      -0.0969,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "4": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.1946,
+      -0.0315,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.3278,
+      0.0019,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1823,
+      0.1081,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "5": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.1864,
+      -0.011,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2482,
+      0.1019,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.2999,
+      -0.06,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "6": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.1843,
+      0.0101,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.3255,
+      0.0391,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1998,
+      0.12,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "7": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2979,
+      -0.043,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.1902,
+      0.1147,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.2117,
+      -0.1223,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "8": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2078,
+      0.0655,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.205,
+      -0.0773,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.3656,
+      0.0012,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "9": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2819,
+      -0.0405,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2794,
+      0.072,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1838,
+      -0.1329,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "10": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.3057,
+      -0.0228,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2253,
+      0.1003,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1809,
+      -0.1171,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "11": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2795,
+      0.0191,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.1931,
+      -0.0991,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1839,
+      0.1313,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "12": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2844,
+      0.0504,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2624,
+      -0.0723,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1934,
+      0.1328,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "13": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.237,
+      0.0593,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2307,
+      -0.1129,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.3132,
+      -0.0334,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "14": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2035,
+      0.0648,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.3305,
+      -0.0331,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.206,
+      -0.0886,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "15": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2327,
+      -0.0518,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2303,
+      0.1145,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.3423,
+      0.0153,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "16": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2595,
+      -0.0062,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.1829,
+      0.1096,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.185,
+      -0.1139,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "17": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.1859,
+      -0.0371,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.3129,
+      0.0178,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.1821,
+      0.081,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "18": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2199,
+      0.0517,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2808,
+      -0.0754,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.3417,
+      0.0242,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ],
+  "19": [
+   {
+    "entry": {
+     "name": "white_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_white",
+     "position_m": [
+      0.2945,
+      0.0037,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.92,
+     0.92,
+     0.9,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "blue_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_blue",
+     "position_m": [
+      0.2126,
+      -0.0765,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.12,
+     0.33,
+     0.78,
+     1.0
+    ]
+   },
+   {
+    "entry": {
+     "name": "orange_bowl",
+     "shape": "bowl",
+     "rim_radius_m": 0.04,
+     "base_radius_m": 0.022,
+     "height_m": 0.036,
+     "wall_m": 0.0025,
+     "floor_m": 0.01,
+     "mass_kg": 0.06,
+     "material": "ceramic_orange",
+     "position_m": [
+      0.2019,
+      0.073,
+      -0.073
+     ],
+     "yaw_deg": 0.0
+    },
+    "start_quat_xyzw": [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ],
+    "rgba": [
+     0.93,
+     0.47,
+     0.08,
+     1.0
+    ]
+   }
+  ]
+ }
+}
