@@ -69,13 +69,48 @@ def done(meta: str | None) -> bool:
         return False
 
 
+def grab_full(r) -> tuple:
+    """(frames as clients see them, {camera: colour as streamed} for cameras streamed larger, e.g. a 1280x720 front
+    for the demo video: camerad's full=True, one grab). Without a camera process: r.cameras() and no larger ones."""
+    from robotd.backends.realsense import AGENT_SIZE, agent_view
+    cam_addr = os.environ.get("ROBOT_CAMERA_ADDR") or r.description.get("camera_addr")
+    if not cam_addr:
+        return r.cameras(None, depth=False), {}
+    raw = r._camera_call(cam_addr, {"names": None, "depth": False, "full": True})
+    frames, hd = {}, {}
+    for n, v in raw.items():
+        rgb = np.asarray(v["rgb"])
+        if rgb.shape[1::-1] != tuple(AGENT_SIZE):
+            hd[n] = rgb
+            v = dict(v)
+            v["rgb"], v["K"], _ = agent_view(rgb, np.asarray(v["K"]))
+        frames[n] = robot.Frame(v)
+    return frames, hd
+
+
+def _encoder(path, w, h, fps, crf="23"):
+    return subprocess.Popen([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
+                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", f"{fps:g}",
+                             "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+                             "-crf", crf, "-g", str(max(1, int(round(fps)))), "-pix_fmt", "yuv420p",
+                             "-flush_packets", "1", "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+                             path], stdin=subprocess.PIPE, start_new_session=True)
+
+
 def streams(a, stop: threading.Event):
-    """Each camera's colour as its own real-time MP4, with one frames.csv of wall times for all of them."""
+    """Each camera's colour as its own real-time MP4, with one frames.csv of wall times for all of them. A camera
+    streamed larger than clients see it (YAM_CAMERA_SIZE) is also written as streamed to RUN/video-hd/<camera>.mp4,
+    outside what the agent can read: its own streams stay at the size its frames have."""
     os.makedirs(a.streams, exist_ok=True)
     meta = os.path.join(os.path.expanduser(a.run), "meta.json") if a.run else None
     r = robot.connect(a.robot, name="record_streams")
-    first = r.cameras(None, depth=False)
+    first, hd = grab_full(r)
     names = sorted(first)
+    hd_dir = os.path.join(os.path.expanduser(a.run), "video-hd") if a.run else a.streams + "-hd"
+    hd_enc = {}
+    for n, img in hd.items():
+        os.makedirs(hd_dir, exist_ok=True)
+        hd_enc[n] = _encoder(os.path.join(hd_dir, f"{n}.mp4"), img.shape[1], img.shape[0], a.fps, crf="20")
     enc = {}
     for n in names:
         h, w = first[n].rgb.shape[:2]
@@ -109,7 +144,10 @@ def streams(a, stop: threading.Event):
         t = time.time()
         try:
             if frames is None:
-                frames = r.cameras(None, depth=False)
+                frames, hd = grab_full(r)
+            for name, img in hd.items():
+                if name in hd_enc:
+                    hd_enc[name].stdin.write(np.ascontiguousarray(img).tobytes())
             for name in names:                           # a camera missing this time repeats its last frame
                 img = frames.get(name)
                 if img is not None and img.rgb is not None:
@@ -135,12 +173,12 @@ def streams(a, stop: threading.Event):
             if done(meta):
                 break
         stop.wait(max(0.0, period - (time.time() - t)))   # behind: the next read at once, the times say when
-    for p in enc.values():
+    for p in [*enc.values(), *hd_enc.values()]:
         try:
             p.stdin.close()
         except OSError:
             pass
-    for p in enc.values():
+    for p in [*enc.values(), *hd_enc.values()]:
         p.wait(60)
     csv.close()
     stop.set()

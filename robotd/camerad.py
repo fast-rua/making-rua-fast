@@ -96,13 +96,13 @@ class Cameras:
                 self._robot = None
                 return None, None, f"no arm state from robotd at {self.robot_addr}: {e}"
 
-    def grab(self, names=None, depth: bool = True) -> dict:
+    def grab(self, names=None, depth: bool = True, full: bool = False) -> dict:
         names = list(names or self.serials)
         unknown = [n for n in names if n not in self.serials]
         if unknown:
             raise ValueError(f"unknown camera(s) {unknown}; cameras: {sorted(self.serials)}")
         with self.grab_lock:
-            frames = self.rig.grab(names, depth, parallel=self.parallel)
+            frames = self.rig.grab(names, depth, parallel=self.parallel, full=full)
         t, q, why = self.robot_state()
         for name, f in frames.items():
             try:
@@ -287,7 +287,9 @@ def _serve_client(cams: Cameras, rec: FrameRecorder | None, conn):
                     name = req.get("client") or name
                     result = {"server": "camerad", "cameras": sorted(cams.serials)}
                 elif op == "cameras":
-                    frames = _crop(cams.grab(req.get("names"), req.get("depth", True)), req.get("roi"))
+                    full = bool(req.get("full")) and isinstance(cams, Cameras)   # the recorder's: as streamed
+                    frames = _crop(cams.grab(req.get("names"), req.get("depth", True), **({"full": True} if full else {})),
+                                   req.get("roi"))
                     if rec is not None and rec.wants(name):
                         rec.save(frames, name)
                     result = frames

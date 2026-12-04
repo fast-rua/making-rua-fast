@@ -20,6 +20,31 @@ def camera_sizes(spec: str | None) -> dict:
     return out
 
 
+AGENT_SIZE = (640, 480)          # what every client but the recorder gets, whatever the camera streams
+
+
+def agent_view(rgb, K, depth=None, size=AGENT_SIZE):
+    """A frame streamed larger than size (e.g. 1280x720 colour for recording) as the camera's own size-mode shows it:
+    the centre cropped to size's aspect, then scaled down; K follows. Depth (aligned to the colour) the same, nearest."""
+    import cv2
+    h, w = rgb.shape[:2]
+    tw, th = size
+    if (w, h) == (tw, th):
+        return rgb, K, depth
+    cw = min(w, int(round(h * tw / th)))
+    ch = min(h, int(round(cw * th / tw)))
+    x0, y0 = (w - cw) // 2, (h - ch) // 2
+    sx, sy = tw / cw, th / ch
+    out = cv2.resize(rgb[y0:y0 + ch, x0:x0 + cw], (tw, th), interpolation=cv2.INTER_AREA)
+    K2 = np.array(K, float).copy()
+    K2[0, 0] *= sx
+    K2[1, 1] *= sy
+    K2[0, 2] = (K2[0, 2] - x0) * sx
+    K2[1, 2] = (K2[1, 2] - y0) * sy
+    d = None if depth is None else cv2.resize(depth[y0:y0 + ch, x0:x0 + cw], (tw, th), interpolation=cv2.INTER_NEAREST)
+    return np.ascontiguousarray(out), K2, d
+
+
 class RealSenseRig:
     def __init__(self, serials: dict, width=640, height=480, fps=30, sizes: dict | None = None):
         import os
@@ -31,14 +56,14 @@ class RealSenseRig:
             cfg = rs.config()
             cfg.enable_device(serial)
             cfg.enable_stream(rs.stream.color, w, h, rs.format.rgb8, fps)
-            cfg.enable_stream(rs.stream.depth, w, h, rs.format.z16, fps)
+            cfg.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)   # depth at its usual size
             pipe = rs.pipeline()
             profile = pipe.start(cfg)
             scale = profile.get_device().first_depth_sensor().get_depth_scale()
             self.pipes[name] = (pipe, scale)
             self.aligns[name] = rs.align(rs.stream.color)        # one per camera: never shared (see above)
 
-    def _grab_one(self, name, depth):
+    def _grab_one(self, name, depth, full=False):
         pipe, scale = self.pipes[name]
         frames = pipe.wait_for_frames()
         if depth:                                 # aligning depth to colour is the slow part: only when asked for
@@ -49,9 +74,13 @@ class RealSenseRig:
              "K": np.array([[intr.fx, 0, intr.ppx], [0, intr.fy, intr.ppy], [0, 0, 1.0]])}
         if depth:
             f["depth"] = (np.asanyarray(frames.get_depth_frame().get_data()).astype(np.float32) * scale)
+        if not full:                              # a camera streamed larger for recording: as everyone else sees it
+            f["rgb"], f["K"], d = agent_view(f["rgb"], f["K"], f.get("depth"))
+            if depth:
+                f["depth"] = d
         return f
 
-    def grab(self, names, depth=True, parallel=False) -> dict:
+    def grab(self, names, depth=True, parallel=False, full=False) -> dict:
         """parallel=True reads the cameras at the same time, one thread each (each has its own pipeline and align),
         instead of one after another, each waiting for its next frame."""
         names = list(names)
@@ -59,9 +88,9 @@ class RealSenseRig:
             from concurrent.futures import ThreadPoolExecutor
             if getattr(self, "_pool", None) is None:
                 self._pool = ThreadPoolExecutor(max_workers=len(self.pipes))
-            futs = {n: self._pool.submit(self._grab_one, n, depth) for n in names}
+            futs = {n: self._pool.submit(self._grab_one, n, depth, full) for n in names}
             return {n: futs[n].result() for n in names}
-        return {name: self._grab_one(name, depth) for name in names}
+        return {name: self._grab_one(name, depth, full) for name in names}
 
     def close(self):
         for pipe, _ in self.pipes.values():
