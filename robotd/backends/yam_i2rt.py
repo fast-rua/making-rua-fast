@@ -215,6 +215,32 @@ def _unwrap_gripper(robot, arm: str) -> str | None:
                        "before driving it")
 
 
+#: i2rt's limiter (robots/utils.py GripperForceLimiter, v1.4.0): the torque it adds once clogged, "to compensate the
+#: friction", and its clog threshold for the linear 4310 gripper (robots/config/linear_4310.yml)
+I2RT_FRICTION_NM = 0.3
+I2RT_CLOG_NM = 0.5
+#: this driver's: the friction it compensates (an empty close reads 2-7 N at the jaw, 0.03-0.1 Nm), and the lowest
+#: clog threshold (above an empty close's effort, so a slow close in the air does not count as blocked)
+FRICTION_NM = 0.1
+MIN_CLOG_NM = 0.15
+
+
+def adjust_limiter(limiter, force_n: float, n_per_nm: float) -> None:
+    """i2rt's gripper force limiter, made to hold about force_n: it steps in once the mean effort passes the force asked
+    for (at least MIN_CLOG_NM, at most i2rt's own threshold) instead of at 34 N, and adds FRICTION_NM instead of 0.3 Nm
+    to the mapped torque. The wrapper of compute_target_gripper_torque is installed once per limiter."""
+    limiter.clog_force_threshold = min(I2RT_CLOG_NM, max(MIN_CLOG_NM, float(force_n) / float(n_per_nm)))
+    if getattr(limiter, "_robotd_friction", None) is None:
+        original = limiter.compute_target_gripper_torque
+
+        def compute(state, _original=original):
+            torque = _original(state)
+            return None if torque is None else torque - (I2RT_FRICTION_NM - FRICTION_NM)
+
+        limiter.compute_target_gripper_torque = compute
+        limiter._robotd_friction = FRICTION_NM
+
+
 def _gripper_force_per_torque() -> float:
     """Jaw force (N) per gripper-motor torque (Nm), the map i2rt's force limiter uses for the linear 4310 gripper:
     motor stroke / jaw stroke (6.57 rad over 0.096 m, so ~68 N per Nm)."""
@@ -495,7 +521,10 @@ class YamI2rtBackend(Backend):
         i2rt v1.4.0 binds the limit into the limiter's force->torque map when the robot is built
         (partial(..., gripper_force=max_force), at get_yam_robot's 50 N), so setting max_force alone changed nothing:
         on the cell on 2026-11-04 a force=15 grip on a tennis ball held at ~71 N (the driver's estimate). The map is
-        rebuilt with the new limit."""
+        rebuilt with the new limit. Two more of its constants are this driver's (adjust_limiter): the limiter steps in
+        only once the 0.1 s mean effort passes clog_force_threshold (0.5 Nm in linear_4310.yml, 34 N at the jaw), and
+        then holds the mapped torque + 0.3 Nm (+20.5 N). On 2026-12-04 a force=10 grip on a 55 mm cylinder peaked at
+        42 N and held 30 N, so the overload guard (1.5 x 10 N) let go of it."""
         if force == self.grip_force[arm]:
             return
         r = self.robots[arm]
@@ -506,6 +535,7 @@ class YamI2rtBackend(Backend):
             if isinstance(fmap, functools.partial):
                 limiter.gripper_force_torque_map = functools.partial(fmap.func, *fmap.args,
                                                                      **{**fmap.keywords, "gripper_force": force})
+            adjust_limiter(limiter, force, self.grip_force_per_nm)
             r._limit_gripper_force = force
         self.grip_force[arm] = force
 
