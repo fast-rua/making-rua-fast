@@ -56,7 +56,8 @@ Every comparison is between arms of this one system. The first one, and the mode
 | Clock | real wall clock: robotd `--realtime`, so model time costs robot time as on the cell |
 | Model | DeepSeek through one provider for every run (3.3) |
 | Runs | ≥ 5 per arm, interleaved on/off, same host, same hours (the endpoint's latency changes over a day) |
-| Reported | ORA check parts and rubric level; wall time; arm moving share; actions started while another ran (queued ahead); gap between consecutive actions; model calls; per-call model latency (TTFT and total, median and p90) per arm, so a difference in endpoint latency between arms is visible; episodes cut by a budget, separately |
+| Episode end | the agent's `r.finish()`. Runs pass `--linger-s 5` (the default 60 s waits for an operator message after the last turn; in a-pi-pick-01 it was 60 of 113 s) |
+| Reported | ORA check parts and rubric level; task wall time (agent start to `r.finish()`, `task_wall_s`), with the episode's wall and its linger apart; arm moving share over the task wall time; actions started while another ran (queued ahead); gap between consecutive actions; model calls; per-call model latency (TTFT and total, median and p90) per arm, so a difference in endpoint latency between arms is visible; episodes cut by a budget, separately |
 
 ORA's D version (`09cb6a24f`) is a historical reference only. Its numbers came from B200 on a different clock and
 are not a gate.
