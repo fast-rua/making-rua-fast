@@ -129,11 +129,24 @@ PARK_TIMEOUT_S = 90.0
 # profile b200_dsk1017_low_16k shapes its requests (~/.config/ora/providers.yaml): DeepSeek-V4.1-Flash-1017,
 # reasoning_effort low, temperature 0.0, max_tokens 16384, streamed, a system message, at a loopback endpoint
 PI_MODULES = os.environ.get("PI_MODULES") or os.path.join(REAL, "pi", "node_modules")
-PI_ENDPOINT = "http://127.0.0.1:8100/v1"
-PI_KEY_FILE, PI_KEY_NAME = "~/.config/ora/pi-auth.json", "ora:ORA_B200_DSK1017_LOW_16K_API_KEY"
-PI_PROFILE = {"profile": "b200_dsk1017_low_16k", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-              "reasoning_effort": "low", "temperature": 0.0, "max_tokens": 16384, "context_window": 1048576,
-              "stream": True, "system_role": "system", "api": "openai-completions"}
+# --pi-profile: the model Pi runs on, and where it is reached. Only the model changes between profiles: the harness,
+# the request shape (reasoning_effort, temperature, max_tokens, a system message, streamed) and the prompt stay.
+PI_PROFILES = {
+    "b200_dsk1017_low_16k": {"profile": "b200_dsk1017_low_16k", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+                             "reasoning_effort": "low", "temperature": 0.0, "max_tokens": 16384,
+                             "context_window": 1048576, "stream": True, "system_role": "system",
+                             "api": "openai-completions", "endpoint": "http://127.0.0.1:8100/v1",
+                             "key_file": "~/.config/ora/pi-auth.json",
+                             "key_name": "ora:ORA_B200_DSK1017_LOW_16K_API_KEY"},
+    # GPT-6 Astra through CLIProxyAPI (~/yuanbo/envs/cliproxy: a ChatGPT login, served on loopback as Chat Completions)
+    "cliproxy_gpt6_astra_low_16k": {"profile": "cliproxy_gpt6_astra_low_16k", "model": "gpt-6-astra",
+                                    "reasoning_effort": "low", "temperature": 0.0, "max_tokens": 16384,
+                                    "context_window": 400000, "stream": True, "system_role": "system",
+                                    "api": "openai-completions", "endpoint": "http://127.0.0.1:8317/v1",
+                                    "key_file": "~/yuanbo/envs/cliproxy/pi-key.json", "key_name": "cliproxy"},
+}
+PI_PROFILE = PI_PROFILES["b200_dsk1017_low_16k"]          # --pi-profile replaces it before anything reads it
+PI_ENDPOINT, PI_KEY_FILE, PI_KEY_NAME = PI_PROFILE["endpoint"], PI_PROFILE["key_file"], PI_PROFILE["key_name"]
 PI_EXTENSIONS = ["pi_reports.js", "pi_context.js", "pi_guard.js", "pi_timeout.js", "pi_length.js"]
 PI_KEEP_MONITOR_IMAGES = 1                               # with --prune-keep's newest images (pi_context.js)
 # AGENTS.md for Pi: Codex's, changed only where it names Codex or its tools (the exec cell and view_image, the image
@@ -1210,6 +1223,7 @@ class ActionEvents:
 
 # ------------------------------------------------------------------------------------------------ the episode
 def main():
+    global PI_PROFILE                                    # --pi-profile chooses it
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", choices=sorted(real_yam.TASKS), help="a real-cell task (tasks/real_yam.py)")
     ap.add_argument("--sim", metavar="SCENE", help="instead of the cell: a simulated station running this task's scene "
@@ -1227,10 +1241,12 @@ def main():
                     help="codex (the default); pi: Pi 1.3.0 in RPC mode (module docstring); standin: a script that "
                     "probes the sandbox and sends no robot command; pi-standin: the same in Pi's sandbox; "
                     "prompt-input: Codex renders its model-visible input (no model call)")
-    ap.add_argument("--endpoint", default=PI_ENDPOINT,
-                    help="--agent pi: the model's OpenAI-compatible endpoint, reached from here only (default %(default)s)")
-    ap.add_argument("--key-file", default=PI_KEY_FILE, help="--agent pi: the JSON file holding the endpoint's key")
-    ap.add_argument("--key-name", default=PI_KEY_NAME, help="--agent pi: the key's entry in --key-file")
+    ap.add_argument("--pi-profile", choices=sorted(PI_PROFILES), default=PI_PROFILE["profile"],
+                    help="--agent pi: the model and its endpoint (PI_PROFILES; default %(default)s)")
+    ap.add_argument("--endpoint", default=None,
+                    help="--agent pi: the model's OpenAI-compatible endpoint, reached from here only (default: the profile's)")
+    ap.add_argument("--key-file", default=None, help="--agent pi: the JSON file holding the endpoint's key (default: the profile's)")
+    ap.add_argument("--key-name", default=None, help="--agent pi: the key's entry in --key-file (default: the profile's)")
     ap.add_argument("--pi-retries", type=int, default=3,
                     help="--agent pi: Pi's retries of a failed model request (2, 4, 8 ... s apart; 0: none)")
     ap.add_argument("--prompt", default=ar.PROMPT, help="the first user message (AGENTS.md carries the rest)")
@@ -1327,6 +1343,10 @@ def main():
         task = real_yam.TASKS[a.task]
         instruction = a.instruction or task.instruction(towel)
     pi = a.agent in ("pi", "pi-standin")
+    PI_PROFILE = PI_PROFILES[a.pi_profile]
+    a.endpoint = a.endpoint or PI_PROFILE["endpoint"]
+    a.key_file = a.key_file or PI_PROFILE["key_file"]
+    a.key_name = a.key_name or PI_PROFILE["key_name"]
     if pi and (a.exec or a.effort or a.llm_model or tier):
         ap.error("--agent pi runs the provider profile PI_PROFILE in RPC mode: no --exec, --effort, --llm-model or "
                  "service tier")
