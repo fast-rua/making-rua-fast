@@ -338,8 +338,8 @@ class Driver:
                 c = todo.pop()
                 if c is None:
                     continue
-                if not c.finished:
-                    self.c._finish(c, "stopped", "client_disconnected")
+                if not c.finished and not c.park:            # an operator's park outlives the client that sent it
+                    self.c._finish(c, "stopped", "client_disconnected")   # (the TUI's /park connects only to send it)
                     self.c._hold_measured(c)
                 todo += [c.next] + c.spawned
             client.cmds.clear()
