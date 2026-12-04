@@ -149,7 +149,6 @@ class OraVision:
         # each service's readiness and identity, as ORA's launch preflight checks a bound service
         self.readiness = {"segmentation": self.segmenter.require_ready(),
                           "grasp_proposals": self.proposer.require_ready()}
-        self.lock = threading.Lock()
 
     def describe(self) -> dict:
         def health(h):
