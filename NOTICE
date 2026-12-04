@@ -7,3 +7,10 @@ It starts from upstream commit 1162e7d. Changes since then are in this repositor
 
 docs/agent/CODEX_RULES.md is quoted verbatim from the model-visible instructions of OpenAI Codex CLI 0.165.0
 (https://github.com/openai/codex), licensed under the Apache License, Version 2.0.
+
+RoboPaint tasks, virtual brush engines, strict grader and C shim (tasks/robopaint*.py, tasks/robopaint_data/,
+scripts/robopaint/rcb_mypaint.c) are ported from Embodied First Exam
+(https://github.com/mll-lab-nu/embodied-first-exam, commit 3407d5f731a3a2ba8d5db337af41fb8456ae6dec, MIT License),
+with target exemplars from MLL-Lab/embodied-first-exam-public (revision 5618643e18fdb74af477382e44197aa9a9c9e041;
+see each task's NOTICE-exemplar.md and ARPHICPL.TXT). Acrylic/oil tasks use libmypaint 1.6.1 (ISC License) and
+json-c 0.18 (MIT License) built locally by scripts/install_robopaint_mypaint.sh.

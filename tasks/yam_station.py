@@ -5,8 +5,7 @@ import numpy as np
 
 from robotd.robots.yam_station.scene import Cloth, Obj, SceneConfig
 from tasks import Task
-from tasks import shell_game
-from tasks import stack_bowls
+from tasks import robopaint, shell_game, stack_bowls
 
 RED, GREEN, BLUE = (0.85, 0.15, 0.15, 1), (0.15, 0.7, 0.2, 1), (0.2, 0.4, 0.8, 1)
 
@@ -183,3 +182,4 @@ TASKS = {t.name: t for t in [
     Task("stack_bowls", "yam_station", stack_bowls.scene, stack_bowls.INSTRUCTION, stack_bowls.check),
     Task("shell_game", "yam_station", shell_game.scene, shell_game.INSTRUCTION, shell_game.check),
 ]}
+TASKS.update(robopaint.TASKS)

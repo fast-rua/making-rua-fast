@@ -1999,7 +1999,7 @@ def main():
                             attach_views=attach_views, vision=a.vision)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
-        wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
+        wcams = [c for c in (*WITNESS_CAMERAS, "canvas_cam") if c in have] or have[:2]
         witness = Witness(a.robot, os.path.join(run, "witness"), a.witness_s, cameras=wcams)
         witness.start()
         if not a.no_video:                               # stops itself once meta.json says done (or on SIGTERM)
@@ -2028,9 +2028,16 @@ def main():
                              "codex_rules": ({"file": os.path.relpath(CODEX_RULES_MD, ROOT), "sha256": hashlib.sha256(
                                  open(CODEX_RULES_MD, "rb").read()).hexdigest()} if pi and a.pi_codex_rules else None),
                              "task_in_prompt": a.task_in_prompt}
+        ws_staged = ["AGENTS.md"]
+        if a.sim:
+            for rel, src in task.files_for(a.seed).items():
+                dst = os.path.join(ws, rel)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+                ws_staged.append(rel)
         for gd in (None, history):
             ar.git(ws, "init", "-q", "-b", "main", git_dir=gd)
-            ar.git(ws, "add", "AGENTS.md", git_dir=gd)
+            ar.git(ws, "add", *ws_staged, git_dir=gd)
             ar.git(ws, "commit", "-q", "-m", "episode start", git_dir=gd)
         meta.update(state="running", agent_started_utc=ar.utc(t_agent), agent_started_wall=round(t_agent, 3))
         ar.write_json(meta_path, meta)

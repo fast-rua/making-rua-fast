@@ -252,10 +252,55 @@ ROPE_NOSLIP = 30                        # noslip iterations in a scene with rope
 
 
 @dataclass
+class SheetGeom:
+    """A flat textured paper sheet lying on the drawing board (visual only; live canvas pixels uploaded to its texture)."""
+    name: str
+    center_xy: tuple
+    size_m: tuple                       # (size_x, size_y) in world m
+    z: float                            # paper surface height (mesh sits at z + 2e-4)
+    rows: int
+    cols: int
+    rgb: tuple = (0.972, 0.957, 0.925)
+
+
+@dataclass
+class ArmTool:
+    """A brush or pen rigidly mounted to an arm's gripper body along its TCP +z axis (RoboPaint).
+
+    The rigid handle collides (hard stop at a press of bristle_m); the tuft / nib is visual-only so the tip can
+    penetrate the paper plane by 0..bristle_m. `tip_site` sits at T_tcp_tip on `<arm>_gripper`.
+    """
+    arm: str = "right"
+    handle_below_tcp_m: float = 0.030   # rigid ferrule/handle extending past TCP along +z
+    handle_above_tcp_m: float = 0.040   # visual shaft extending back between the closed jaws along -z
+    handle_radius_m: float = 0.005
+    handle_rgba: tuple = (0.28, 0.18, 0.10, 1.0)
+    bristle_m: float = 0.030
+    bristle_r: float = 0.0045
+    nib_w_m: float | None = None        # flat box nib along tool y axis when set, else round cylinder
+    tuft_rgba: tuple = (0.86, 0.80, 0.68, 1.0)
+    tip_site: str = "robopaint_tip"
+    # 180 deg turn about TCP z so YAM's natural vertical R_tcp = diag(-1, 1, -1) gives upstream R_tip = diag(1, -1, -1)
+    tip_rot_diag: tuple = (-1.0, -1.0, 1.0)
+
+    def tcp_offset(self) -> np.ndarray:
+        """4x4 transform T_tcp_tip in the arm's TCP-site frame (what agents pass as `tcp=`)."""
+        T = np.eye(4)
+        T[:3, :3] = np.diag(self.tip_rot_diag)
+        T[2, 3] = float(self.handle_below_tcp_m) + float(self.bristle_m)
+        return T
+
+
+@dataclass
 class SceneConfig:
     objects: list = field(default_factory=list)
     cloths: list = field(default_factory=list)
     ropes: list = field(default_factory=list)
+    sheets: list = field(default_factory=list)       # SheetGeom: textured canvas sheets
+    arm_tools: list = field(default_factory=list)    # ArmTool: fixed brush/pen tools on gripper bodies
+    extra_cameras: dict = field(default_factory=dict)  # name -> {position_m, look_at_m, up_hint, fovy_deg, size_px, description?}
+    painter_factory: object = None                   # (cfg) -> RoboPaint painter (attached by MujocoYamBackend)
+    public_spec: dict | None = None                  # public task metadata exposed on description["robopaint"]
     table_top_z: float = 0.0
     table_x: tuple = (-0.20, 0.90)      # table extent along x (forward); a front edge within reach gives a ledge
     timestep: float = 0.002
@@ -292,8 +337,9 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
     spec.option.integrator = mujoco.mjtIntegrator.mjINT_IMPLICITFAST
     spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
     spec.option.noslip_iterations = 2
-    spec.visual.global_.offwidth = max(cfg.camera_width, 640, *(c["size_px"][0] for c in FIXED_CAMERAS.values()))
-    spec.visual.global_.offheight = max(cfg.camera_height, 480, *(c["size_px"][1] for c in FIXED_CAMERAS.values()))
+    all_fixed = {**FIXED_CAMERAS, **(cfg.extra_cameras or {})}
+    spec.visual.global_.offwidth = max(cfg.camera_width, 640, *(c["size_px"][0] for c in all_fixed.values()))
+    spec.visual.global_.offheight = max(cfg.camera_height, 480, *(c["size_px"][1] for c in all_fixed.values()))
     _shift_world_children(spec, STATION_TO_WORLD_Y)
 
     # Joint dynamics: reflected rotor inertia, a little damping and friction (real motors are not ideal).
@@ -475,11 +521,16 @@ def build_spec(cfg: SceneConfig | None = None) -> mujoco.MjSpec:
                 eq.solref = [2 * spec.option.timestep, 1.0]
                 eq.solimp = list(CLOTH_GRIP_SOLIMP) + [0.5, 2.0]
 
+    for sh in cfg.sheets:
+        _add_sheet(spec, sh)
+    for tool in cfg.arm_tools:
+        _add_arm_tool(spec, tool)
+
     # Cameras: the station's camera bodies are optical frames (+z forward, +y down); a MuJoCo camera looks along
     # its -z with +y up, so it sits in the optical frame turned half a turn about x.
     for cam, body_name in CAMERAS.items():
         spec.body(body_name).add_camera(name=cam, quat=[0, 1, 0, 0], fovy=cfg.camera_fovy_deg)
-    for cam, c in FIXED_CAMERAS.items():
+    for cam, c in all_fixed.items():
         made = wb.add_camera(name=cam, pos=list(c["position_m"]), fovy=c["fovy_deg"])
         made.alt.type = mujoco.mjtOrientation.mjORIENTATION_XYAXES
         made.alt.xyaxes = _look_at(c["position_m"], c["look_at_m"], c["up_hint"])
@@ -517,9 +568,140 @@ def _look_at(position, target, up_hint) -> list:
     return [*x_axis.tolist(), *y_axis.tolist()]
 
 
+def camera_names(cfg: SceneConfig | None = None) -> tuple:
+    """Every camera in this scene: the station's built-in cameras plus any SceneConfig.extra_cameras."""
+    extra = getattr(cfg, "extra_cameras", None) or {}
+    return (*CAMERA_NAMES, *extra) if extra else CAMERA_NAMES
+
+
 def camera_size(cfg: SceneConfig, name: str) -> tuple:
-    """A camera's image size (width, height): a fixed camera's own, else the scene's."""
+    """A camera's image size (width, height): a fixed or extra camera's own, else the scene's."""
+    extra = getattr(cfg, "extra_cameras", None) or {}
+    if name in extra:
+        return tuple(extra[name]["size_px"])
     return tuple(FIXED_CAMERAS[name]["size_px"]) if name in FIXED_CAMERAS else (cfg.camera_width, cfg.camera_height)
+
+
+def _add_sheet(spec: mujoco.MjSpec, sh: SheetGeom) -> None:
+    """Add a flat textured paper sheet whose texture row 0 = +x (far edge) and col 0 = +y (left edge)."""
+    init_rgb = np.empty((sh.rows, sh.cols, 3), dtype=np.uint8)
+    init_rgb[:] = np.round(np.clip(sh.rgb, 0.0, 1.0) * 255.0).astype(np.uint8)
+    tex = spec.add_texture(name=f"sheet_{sh.name}_tex", type=mujoco.mjtTexture.mjTEXTURE_2D,
+                           width=sh.cols, height=sh.rows)
+    tex.data = init_rgb.tobytes()
+    tex.colorspace = mujoco.mjtColorSpace.mjCOLORSPACE_SRGB
+    mat = spec.add_material(name=f"sheet_{sh.name}_mat", specular=0.0, shininess=0.0, reflectance=0.0)
+    mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = f"sheet_{sh.name}_tex"
+    hx, hy = float(sh.size_m[0]) / 2.0, float(sh.size_m[1]) / 2.0
+    # 4 corners in sheet-local frame: 0=TL(+x,+y), 1=TR(+x,-y), 2=BR(-x,-y), 3=BL(-x,+y), normal along +z.
+    # Verified on MuJoCo 3.17.0: (u=0,v=0) -> row 0, col 0 of tex_data.
+    spec.add_mesh(
+        name=f"sheet_{sh.name}_mesh",
+        uservert=[hx, hy, 0.0, hx, -hy, 0.0, -hx, -hy, 0.0, -hx, hy, 0.0],
+        userface=[0, 2, 1, 0, 3, 2],
+        usertexcoord=[0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
+    )
+    spec.worldbody.add_geom(
+        name=f"sheet_{sh.name}_geom",
+        type=mujoco.mjtGeom.mjGEOM_MESH,
+        meshname=f"sheet_{sh.name}_mesh",
+        pos=[float(sh.center_xy[0]), float(sh.center_xy[1]), float(sh.z) + 2e-4],
+        material=f"sheet_{sh.name}_mat",
+        contype=0,
+        conaffinity=0,
+        mass=0.0,
+    )
+
+
+def _tcp_in_gripper(arm: str) -> tuple[np.ndarray, np.ndarray]:
+    """TCP site pose (pos, R) in `<arm>_gripper` body frame."""
+    m = mujoco.MjSpec.from_file(STATION_XML).compile()
+    sid = m.site(TCP_SITES[arm]).id
+    p = m.site_pos[sid].copy()
+    R = np.zeros(9)
+    mujoco.mju_quat2Mat(R, m.site_quat[sid])
+    return p, R.reshape(3, 3)
+
+
+def _add_arm_tool(spec: mujoco.MjSpec, tool: ArmTool) -> None:
+    """Attach a brush / pen handle + collision-free tuft and tip site to `<tool.arm>_gripper`."""
+    p_tcp, R_tcp = _tcp_in_gripper(tool.arm)
+    body = spec.body(f"{tool.arm}_gripper")
+    q_tcp = np.zeros(4)
+    mujoco.mju_mat2Quat(q_tcp, R_tcp.ravel())
+
+    def tcp_pt(z_local: float) -> list[float]:
+        return (p_tcp + R_tcp @ np.array([0.0, 0.0, z_local])).tolist()
+
+    # Visual upper shaft inside the closed fingers (no collision with finger pads)
+    z_split = 0.004
+    upper_len = float(tool.handle_above_tcp_m) + z_split
+    if upper_len > 1e-4:
+        body.add_geom(
+            name=f"robopaint_shaft_{tool.arm}",
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+            size=[float(tool.handle_radius_m), upper_len / 2.0, 0.0],
+            pos=tcp_pt(z_split - upper_len / 2.0),
+            quat=q_tcp.tolist(),
+            rgba=list(tool.handle_rgba),
+            contype=0,
+            conaffinity=0,
+            mass=0.0,
+        )
+    # Rigid lower handle / ferrule past the fingertips (collides with board/plate: hard stop at bristle_m press)
+    lower_len = max(0.004, float(tool.handle_below_tcp_m) - z_split)
+    body.add_geom(
+        name=f"robopaint_handle_{tool.arm}",
+        type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+        size=[float(tool.handle_radius_m), lower_len / 2.0, 0.0],
+        pos=tcp_pt(z_split + lower_len / 2.0),
+        quat=q_tcp.tolist(),
+        rgba=list(tool.handle_rgba),
+        contype=1,
+        conaffinity=1,
+        mass=0.005,
+        friction=[0.6, TORSIONAL_FRICTION, 0.001],
+    )
+    # Collision-free bristle tuft or steel nib (visual only; geom_rgba updated dynamically on dip)
+    tuft_z = float(tool.handle_below_tcp_m) + float(tool.bristle_m) / 2.0
+    if tool.nib_w_m:
+        body.add_geom(
+            name=f"robopaint_tuft_{tool.arm}",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            size=[0.0005, float(tool.nib_w_m) / 2.0, float(tool.bristle_m) / 2.0],
+            pos=tcp_pt(tuft_z),
+            quat=q_tcp.tolist(),
+            rgba=list(tool.tuft_rgba),
+            contype=0,
+            conaffinity=0,
+            mass=0.0,
+        )
+    else:
+        body.add_geom(
+            name=f"robopaint_tuft_{tool.arm}",
+            type=mujoco.mjtGeom.mjGEOM_CYLINDER,
+            size=[float(tool.bristle_r), float(tool.bristle_m) / 2.0, 0.0],
+            pos=tcp_pt(tuft_z),
+            quat=q_tcp.tolist(),
+            rgba=list(tool.tuft_rgba),
+            contype=0,
+            conaffinity=0,
+            mass=0.0,
+        )
+    # Tip site: exact pose of the brush tip (TCP + T_tcp_tip)
+    T_off = tool.tcp_offset()
+    R_site = R_tcp @ T_off[:3, :3]
+    q_site = np.zeros(4)
+    mujoco.mju_mat2Quat(q_site, R_site.ravel())
+    body.add_site(
+        name=tool.tip_site,
+        pos=(p_tcp + R_tcp @ T_off[:3, 3]).tolist(),
+        quat=q_site.tolist(),
+        size=[0.003, 0.003, 0.003],
+        rgba=[1.0, 0.2, 0.2, 0.0],
+        group=4,
+    )
 
 
 def _add_cloth(spec: mujoco.MjSpec, c: Cloth) -> None:
