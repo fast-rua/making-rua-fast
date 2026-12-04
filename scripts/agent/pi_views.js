@@ -7,7 +7,8 @@
 // counts once) gets, after its text:
 //
 //   - one text line, `[views attached: ...]`: how many images follow, and each listed path that was not attached and
-//     why (outside the workspace and /tmp, not found, not a PNG or JPEG, more than MAX in one result);
+//     why (outside the workspace and /tmp, not found, not a PNG or JPEG, larger than MAX_BYTES, more than MAX in
+//     one result);
 //   - each image, in the order listed, as Pi's `read` builds one: the file's bytes in base64 with the MIME type Pi's
 //     own detection (detectSupportedImageMimeTypeFromFile, what `read` uses) names, PNG or JPEG only. Pi then puts
 //     every tool result's images through the same processImage as `read` does (agent-session.js _afterToolCall,
@@ -18,6 +19,8 @@
 // resolves a write (an @ prefix dropped, ~ the home directory, relative to the working directory, the symbolic links of
 // its existing part followed), under one of ORA_PI_WRITE_ROOTS (default /workspace:/tmp). At most MAX
 // (ORA_PI_ATTACH_VIEWS_MAX, 4) images per result, the first ones listed; the rest stay as paths, to open with `read`.
+// A file larger than MAX_BYTES (20 MB, the cap the host applies to a pushed report's images, agent_run_real.py
+// ActionEvents.IMAGE_MAX_BYTES) is not read: its size is checked first.
 //
 // The result's details get ora_async_pi.images, the attached files in order (pi_context.js counts and names a tool
 // result's images from it, so they are retained or replaced like every other image, and a monitor* file counts as a
@@ -43,6 +46,7 @@ const MAX = (() => {
 })();
 
 const ATTACHED = new Set(["image/png", "image/jpeg"]);
+export const MAX_BYTES = 20 * 2 ** 20;
 
 function texts(content) {
   return (Array.isArray(content) ? content : [])
@@ -60,6 +64,7 @@ async function load(path, cwd, roots) {
     return { why: "not found" };
   }
   if (!st.isFile()) return { why: "not a file" };
+  if (st.size > MAX_BYTES) return { why: `larger than ${MAX_BYTES / 2 ** 20} MB (${st.size} bytes)` };
   let bytes;
   let mimeType;
   try {
