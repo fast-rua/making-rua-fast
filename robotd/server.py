@@ -12,6 +12,10 @@ terminal takes effect while another client is blocked in a motion.
 When a client disconnects (its program ended, crashed or was interrupted), the commands it started are stopped and
 the arms hold where they are.
 
+Exit (shutdown, the dashboard's OFF, Ctrl-C, SIGTERM or SIGHUP): a real robot's arms park, the motors are switched off,
+the recording is closed and the cell lock released (Driver.close); a second signal meanwhile does not cut that short.
+Then the process ends with os._exit, without the interpreter's teardown (_exit_process says why).
+
 Operator requests (the dashboard, robotd.dashboard; not part of the agent's API): operator_stop (freeze or soft,
 latched until release), release, park, health and events (the driver's event log).
 
@@ -34,9 +38,11 @@ frames in robotd's process made its 250 Hz control loop late (the interpreter lo
 from __future__ import annotations
 
 import argparse
+import atexit
 import collections
 import contextlib
 import datetime
+import faulthandler
 import gc
 import itertools
 import json
@@ -44,6 +50,7 @@ import os
 import select
 import signal
 import socket
+import sys
 import threading
 import time
 import traceback
@@ -215,6 +222,7 @@ class Driver:
         self.evaluator = evaluator
         self.finished = None
         self.public_shutdown = True                     # False when a control socket owns shutdown
+        self.closing = False                            # close() has begun: parking, the motors off, exiting
         self.rec = Recorder(record_dir) if record_dir else None
         self.c.recorder = self.rec
         if self.rec is not None:
@@ -558,6 +566,7 @@ class Driver:
                 self.cmds.pop(k, None)
 
     def close(self):
+        self.closing = True
         if not self.lockstep and not self.passive:
             self._park()
         self._stop = True
@@ -773,6 +782,21 @@ def serve(driver: Driver, addr: str, ready_file: str | None = None, control_addr
             ctl.close()
 
 
+def _exit_process(code: int) -> None:
+    """End robotd once Driver.close has run (the arms parked, the motors off, the recording closed, the cell lock
+    released), without the interpreter's teardown. A client's thread may still be inside a MuJoCo call: r.reachable
+    and r.ik solve on the client's own thread, and MuJoCo's bindings release the GIL while they compute. When such a
+    thread comes back during finalization, Python 3.11 ends it with pthread_exit, and the unwinding through the
+    bindings' C++ frames jumps into the thread's stack: SIGSEGV (the cell, 2026-12-04, after the dashboard's OFF, with
+    an agent's script inside a 30 s reachable()). os._exit unwinds no thread. The atexit functions still run (the
+    interpreter is not finalizing yet, so no thread is ended): scripts/host/rt_robotd.py writes its trace there."""
+    atexit._run_exitfuncs()
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            stream.flush()
+    os._exit(code)
+
+
 def cap_grip_force(desc: dict, newtons: float) -> None:
     """--grip-force-max: each finger joint's effort limit (the most a grip pushes, per pad) at most `newtons`."""
     if not newtons > 0:
@@ -849,10 +873,18 @@ def main():
         ap.error("give --sim yam or --real yam")
     scale = args.speed_scale if args.speed_scale is not None else (1.0 if args.sim else 0.5)
 
+    faulthandler.enable()                         # a crash prints every thread's Python stack
+    driver = None
+
     def _exit(signum, frame):                     # kill / a closed terminal exit like Ctrl-C: park, then exit
+        if driver is not None and driver.closing:  # a second signal must not cut the park or the motors' close short
+            print(f"robotd: signal {signum} while closing: parking and switching the motors off first", flush=True)
+            return
+        if signum == signal.SIGINT:
+            raise KeyboardInterrupt
         raise SystemExit(f"robotd: signal {signum}")
-    signal.signal(signal.SIGTERM, _exit)
-    signal.signal(signal.SIGHUP, _exit)
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, _exit)
     meta = {"name": args.scene, "seed": args.seed, "args": tasks.scene_args(args.scene_arg)} if args.sim else None
     if args.realtime or args.real:
         # the control thread shares the interpreter with client threads (JSON, camera frames): hand the GIL over
@@ -893,8 +925,19 @@ def main():
         desc["camera_addr"] = args.cameras
         print(f"robotd: cameras served by camerad at {args.cameras}"
               + (f" (rendering the simulated state from {args.control_addr})" if args.sim else ""), flush=True)
-    serve(Driver(backend, desc, args.record, evaluator, dev=args.dev, task=meta), args.addr,
-          args.ready_file, args.control_addr)
+    driver = Driver(backend, desc, args.record, evaluator, dev=args.dev, task=meta)
+    code = 0
+    try:
+        serve(driver, args.addr, args.ready_file, args.control_addr)      # its finally: driver.close()
+    except KeyboardInterrupt:
+        print("robotd: interrupted", flush=True)
+    except SystemExit as e:
+        print(e, flush=True)
+    except BaseException:                         # noqa: BLE001 -- said, and the exit status says so
+        traceback.print_exc()
+        code = 1
+    print("robotd: closed", flush=True)
+    _exit_process(code)
 
 
 if __name__ == "__main__":

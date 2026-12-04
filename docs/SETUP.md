@@ -100,7 +100,8 @@ the model that probes the sandbox and sends no motion: both are good first check
   - **SOFT** (S): stop and go limp, for an arm already pressing on something.
   - **PARK** (click twice): move to the rest pose. It also works after FREEZE or SOFT.
   - **RELEASE** (click twice): let programs move the arms again.
-- **Stop robotd with Ctrl-C** (or `kill`): it parks the arms, then exits. **Never `kill -9`**: the motors time out
+- **Stop robotd with Ctrl-C** (or `kill`): it parks the arms, switches the motors off, then exits ("robotd: closed",
+  status 0). Pressing Ctrl-C again meanwhile does not cut the park short. **Never `kill -9`**: the motors time out
   0.4 s later and the arms drop.
 - **Don't pipe robotd's output** through `tee` or `grep`: Ctrl-C would kill the pipe before robotd.
 - **The arms' force estimate is not reliable on the YAM.** Only the grippers' force is. Programs should use positions,
