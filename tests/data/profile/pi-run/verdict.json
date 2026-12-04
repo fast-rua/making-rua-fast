@@ -1,0 +1,12 @@
+{
+ "verdict": {
+  "success": true,
+  "parts": {
+   "a_on_b": true,
+   "b_on_c": true,
+   "upright": false
+  },
+  "rubric_level": 0.5
+ },
+ "verdict_from": "end"
+}

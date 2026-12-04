@@ -1,0 +1,47 @@
+{
+ "schema": "robotapi.agent-run.v1",
+ "tag": "pi-run",
+ "task": "stack_bowls",
+ "real": false,
+ "staggered": true,
+ "sim": {
+  "scene": "stack_bowls",
+  "seed": 3,
+  "clock": "realtime"
+ },
+ "agent": "pi",
+ "clock": "realtime",
+ "agent_started_utc": "2026-12-04T05:00:00Z",
+ "agent_ended_utc": "2026-12-04T05:00:30Z",
+ "agent_wall_s": 30.0,
+ "end_reason": "agent_done",
+ "robotd": {
+  "record": null,
+  "requests_offset": 0
+ },
+ "action_pushes": [
+  {
+   "file": "1-0001-action-a1.json",
+   "written": 1796360406.2,
+   "delivered": 1796360406.5,
+   "how": "in_turn"
+  },
+  {
+   "file": "2-0002-action-a3.json",
+   "written": 1796360410.2,
+   "delivered": 1796360410.3,
+   "how": "new_turn"
+  },
+  {
+   "report": 3,
+   "source": "action",
+   "received": 1796360417.4,
+   "delivered": null,
+   "how": null,
+   "phase": null,
+   "images": [],
+   "file": "3-0003-action-a5.json",
+   "written": 1796360417.3
+  }
+ ]
+}
