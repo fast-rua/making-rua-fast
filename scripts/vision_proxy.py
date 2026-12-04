@@ -62,6 +62,8 @@ HOVER_OFFSET_M = 0.04                                     # host/grasp/compiler_
 GRASP_VOXEL_M, GRASP_MAX_DEPTH_M = 0.005, 2.5             # lib/grasp/scene.py GRASP_FUSION_*
 MIN_CAMERA_POINTS = 16                                    # lib/grasp/scene.py GRASP_BACKEND_MINIMUM_CAMERA_POINTS
 MAX_SCENE_FRAMES = 4
+IDLE_S = 300.0                                            # a connection idle this long between requests is closed
+MESSAGE_S = 30.0                                          # a request begun, or an answer sent, must move within this
 
 
 def sha256(b) -> str:
@@ -74,7 +76,13 @@ def array_digests(arrays: dict) -> dict:
 
 
 def workspace(bounds: dict, table_top_z: float, ora_table_top_z: float = ORA_TABLE_TOP_Z_M) -> dict:
-    """ORA's YAM action box in this station's world: the floor keeps its height over the table, the rest stays."""
+    """ORA's YAM action box in this station's world: the floor keeps its height over the table, the rest stays.
+
+    The box is ORA's yam_station_tabletop_v1. Its x, y and top are the arms' own envelope, ORA's
+    controllers/yam_station.WORKSPACE_X_M, WORKSPACE_Y_M and WORKSPACE_Z_MAX_M ("in yam_station_world. The table height
+    is a per-cell calibration value"): fixed to the arm bases, which both worlds share, so they stay. Only the floor,
+    7 mm under ORA's table, is the table's, and moves with it. So above this table the box is 93 mm lower than above
+    ORA's: the arms reach 93 mm less high over a table 93 mm higher on them."""
     out = {k: [float(a), float(b)] for k, (a, b) in bounds.items()}
     out["z"][0] = round(out["z"][0] - ora_table_top_z + table_top_z, 6)
     return out
@@ -126,8 +134,12 @@ class OraVision:
         from ora.environment.workspace_profiles import YAM_STATION_TABLETOP_V1, resolve_workspace_profile
         if sim_cell.DEFAULT_WORLD["table"]["top_z_m"] != ORA_TABLE_TOP_Z_M:
             raise RuntimeError("ORA's YAM table top moved: check ORA_TABLE_TOP_Z_M")
+        ora_box = resolve_workspace_profile(YAM_STATION_TABLETOP_V1)["bounds_m"]
+        if (tuple(ora_box["x"]), tuple(ora_box["y"]), ora_box["z"][1]) != (
+                tuple(yam_station.WORKSPACE_X_M), tuple(yam_station.WORKSPACE_Y_M), yam_station.WORKSPACE_Z_MAX_M):
+            raise RuntimeError("ORA's YAM action box is no longer the arms' envelope: check workspace()")
         self.table_top_z = float(table_top_z)
-        self.bounds = workspace(resolve_workspace_profile(YAM_STATION_TABLETOP_V1)["bounds_m"], self.table_top_z)
+        self.bounds = workspace(ora_box, self.table_top_z)
         self.axes_in_site = yam_station.TCP_AXES_IN_SITE
         self.compilers = YAM_TCP_COMPILER_IDENTITIES
         self.report = None if report is None else os.path.abspath(report)
@@ -357,8 +369,8 @@ class Proxy:
     """The socket the sandbox's client reaches: one thread per connection, one request served at a time, every
     message logged (module docstring). vision: OraVision, or anything with its describe/ground/segment/grasps."""
 
-    def __init__(self, vision, log_path: str):
-        self.vision = vision
+    def __init__(self, vision, log_path: str, idle_s: float = IDLE_S, message_s: float = MESSAGE_S):
+        self.vision, self.idle_s, self.message_s = vision, float(idle_s), float(message_s)
         self.log = open(log_path, "a")
         self.log_lock = threading.Lock()
         self.serve_lock = threading.Lock()
@@ -382,6 +394,8 @@ class Proxy:
                 self.srv.close()
             except OSError:
                 pass
+        with self.log_lock:
+            self.log.close()
 
     def _accept(self) -> None:
         while not self.stopping.is_set():
@@ -394,10 +408,19 @@ class Proxy:
                              name=f"vision-conn-{self.connections}").start()
 
     def _connection(self, conn: socket.socket, number: int) -> None:
+        """Requests one after another: up to idle_s for the next to begin (then the connection is closed: the client
+        connects again), message_s for each read and write of one once begun (a stalled one is dropped and logged)."""
         with conn:
-            while True:
+            while not self.stopping.is_set():
+                conn.settimeout(self.idle_s)
                 try:
-                    got = _wire.recv(conn)
+                    got = _wire.recv(conn, body_timeout=self.message_s)
+                except socket.timeout as e:
+                    if getattr(e, "_ora_async_pi_begun", False):
+                        self._write({"t": time.time(), "conn": number, "op": None, "ok": False,
+                                     "error": {"code": "bad_message", "message": f"a request stalled for "
+                                                                                 f"{self.message_s:g} s"}})
+                    return
                 except (OSError, ConnectionError):
                     return
                 except _wire.WireError as e:
@@ -412,6 +435,7 @@ class Proxy:
                     return
                 reply, out = self.handle(*got, number=number)
                 try:
+                    conn.settimeout(self.message_s)
                     _wire.send(conn, reply, out)
                 except OSError:
                     return
@@ -442,8 +466,12 @@ class Proxy:
                     _, depth, K, T = _frame(arrays, "", need_rgb=False)
                     if "mask" not in arrays:
                         raise Refused("invalid_arguments", "grasps needs the target's mask")
+                    count = params.get("scene", 0)
+                    if type(count) is not int or not 0 <= count <= MAX_SCENE_FRAMES:
+                        raise Refused("invalid_arguments", f"scene: the number of scene frames, an integer in "
+                                                           f"0..{MAX_SCENE_FRAMES}; got {count!r}", field="scene")
                     scene = []
-                    for i in range(min(int(params.get("scene") or 0), MAX_SCENE_FRAMES)):
+                    for i in range(count):
                         _, d, k_, t_ = _frame(arrays, f"scene{i}.", need_rgb=False)
                         if d is None or t_ is None:
                             raise Refused("invalid_arguments", f"scene frame {i}: needs depth and T")

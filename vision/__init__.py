@@ -150,27 +150,36 @@ class Vision:
                 pass
 
     def request(self, op: str, params: dict | None = None, arrays: dict | None = None):
-        """One request and its answer: (reply header, reply arrays). VisionError when it fails."""
+        """One request and its answer: (reply header, reply arrays). VisionError when it fails. A connection the
+        vision process closed while it was idle is replaced once, transparently (every request is free of side
+        effects, so sending it again is safe)."""
         with self._ids_lock:
             rid = next(self._ids)
         header = {"op": op, "params": params or {}, "id": rid, "pid": os.getpid(),
                   "thread": threading.current_thread().name}
-        s = self._socket()
-        try:
-            s.settimeout(self.timeout)
-            _wire.send(s, header, arrays)
-            got = _wire.recv(s)
-        except socket.timeout:
-            self._drop()
-            raise VisionError({"code": "timeout", "message": f"no answer within {self.timeout:g} s"}) from None
-        except BaseException as e:                       # a stopped action too: the connection is in an unknown state
-            self._drop()
-            if isinstance(e, (OSError, _wire.WireError)):
-                raise VisionError({"code": "unavailable", "message": f"the vision process: {e!r}"}) from None
-            raise
-        if got is None:
-            self._drop()
-            raise VisionError({"code": "unavailable", "message": "the vision process closed the connection"})
+        for attempt in (0, 1):
+            reused = getattr(self._local, "sock", None) is not None and getattr(self._local, "pid", None) == os.getpid()
+            s = self._socket()
+            try:
+                s.settimeout(self.timeout)
+                _wire.send(s, header, arrays)
+                got = _wire.recv(s)
+            except socket.timeout:
+                self._drop()
+                raise VisionError({"code": "timeout", "message": f"no answer within {self.timeout:g} s"}) from None
+            except BaseException as e:                   # a stopped action too: the connection is in an unknown state
+                self._drop()
+                if isinstance(e, (BrokenPipeError, ConnectionResetError)) and reused and attempt == 0:
+                    continue                             # closed while idle: connect again
+                if isinstance(e, (OSError, _wire.WireError)):
+                    raise VisionError({"code": "unavailable", "message": f"the vision process: {e!r}"}) from None
+                raise
+            if got is None:
+                self._drop()
+                if reused and attempt == 0:
+                    continue                             # closed while idle: connect again
+                raise VisionError({"code": "unavailable", "message": "the vision process closed the connection"})
+            break
         reply, out = got
         if reply.get("id") != rid:
             self._drop()

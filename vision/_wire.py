@@ -37,11 +37,23 @@ def send(sock: socket.socket, header: dict, arrays: dict | None = None) -> None:
             sock.sendall(b)
 
 
-def recv(sock: socket.socket):
-    """(header, {name: array}), or None when the peer closed the connection before a message began."""
+def recv(sock: socket.socket, body_timeout: float | None = None):
+    """(header, {name: array}), or None when the peer closed the connection before a message began. body_timeout:
+    once the message has begun, the socket's timeout for the rest of it (a socket.timeout raised then carries
+    `_ora_async_pi_begun`)."""
     head = _exact(sock, 4, allow_eof=True)
     if head is None:
         return None
+    if body_timeout is not None:
+        sock.settimeout(body_timeout)
+    try:
+        return _body(sock, head)
+    except socket.timeout as e:
+        e._ora_async_pi_begun = True
+        raise
+
+
+def _body(sock: socket.socket, head):
     (n,) = struct.unpack(">I", head)
     if n > MAX_HEADER_BYTES:
         raise WireError(f"header of {n} bytes")

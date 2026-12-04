@@ -225,6 +225,57 @@ def test_the_module_functions_use_vision_addr(served, monkeypatch):
     assert e.value.code == "unavailable"
 
 
+@pytest.fixture
+def quick(tmp_path):
+    """A proxy with short idle and message timeouts."""
+    proxy = VP.Proxy(Stand(), str(tmp_path / "calls.jsonl"), idle_s=0.3, message_s=0.3)
+    path = str(tmp_path / "quick.sock")
+    proxy.serve(path)
+    yield proxy, path, tmp_path
+    proxy.close()
+
+
+def test_an_idle_connection_is_closed_and_the_client_connects_again(quick):
+    proxy, path, _ = quick
+    v = vision.connect("unix:" + path)
+    assert v.ground(Frame(), "bowl")[0].score == 0.8
+    time.sleep(0.8)                                       # the proxy closes the idle connection
+    assert v.ground(Frame(), "bowl")[0].score == 0.8      # sent again on a new one
+    assert proxy.connections == 2
+
+
+def test_a_stalled_request_is_dropped_and_logged(quick):
+    proxy, path, tmp = quick
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
+    s.connect(path)
+    s.sendall(struct.pack(">I", 100) + b'{"op": "gro')     # a header of 100 bytes, 11 of them sent
+    assert s.recv(10) == b""                              # closed after message_s
+    s.close()
+    (entry,) = log(tmp)
+    assert entry["ok"] is False and entry["error"] == {"code": "bad_message", "message": "a request stalled for 0.3 s"}
+
+
+def test_close_closes_the_log(tmp_path):
+    proxy = VP.Proxy(Stand(), str(tmp_path / "calls.jsonl"))
+    proxy.serve(str(tmp_path / "v.sock"))
+    proxy.close()
+    assert proxy.log.closed
+
+
+@pytest.mark.parametrize("count", [5, -1, "2", 1.0, True])
+def test_a_scene_count_outside_0_to_4_is_refused(served, count):
+    stand, _, path, _ = served
+    v = vision.connect("unix:" + path)
+    f = Frame()
+    arrays = {"K": f.K, "depth": f.depth, "T": f.T, "mask": np.ones((48, 64), bool)}
+    before = len(stand.calls)
+    with pytest.raises(vision.VisionError) as e:
+        v.request("grasps", {"arm": "left", "k": 3, "scene": count}, arrays)
+    assert e.value.code == "invalid_arguments" and e.value.error["field"] == "scene"
+    assert "an integer in 0..4" in e.value.error["message"] and len(stand.calls) == before
+
+
 def test_no_process_at_the_address_is_unavailable(tmp_path):
     with pytest.raises(vision.VisionError) as e:
         vision.connect(f"unix:{tmp_path}/none.sock")
@@ -249,6 +300,25 @@ def test_the_workspace_floor_keeps_its_height_over_the_table():
     assert VP.workspace(ora, 0.0) == {"x": [0.0, 0.65], "y": [-0.65, 0.65], "z": [-0.007, 0.60]}
     assert VP.workspace(ora, -0.093)["z"] == [-0.10, 0.60]                # ORA's own table: ORA's own box
     assert ora["z"] == [-0.10, 0.60]                                       # not changed in place
+
+
+def test_the_workspace_keeps_the_arms_envelope_and_moves_only_the_floor():
+    """Against the pinned ORA: its yam_station_tabletop_v1 box is the arms' envelope (WORKSPACE_X_M, WORKSPACE_Y_M,
+    WORKSPACE_Z_MAX_M, fixed to the bases both worlds share) with a floor 7 mm under ORA's table. Here the top stays
+    at the arms' 0.60 m (not raised by 93 mm: that would admit targets above what the arms are allowed), the floor is 7
+    mm under this table."""
+    from tasks import ora_pin
+    ora_pin.load()
+    from ora.environment.backends.yam import sim_cell
+    from ora.environment.controllers import yam_station as Y
+    from ora.environment.workspace_profiles import YAM_STATION_TABLETOP_V1, resolve_workspace_profile
+    ora = resolve_workspace_profile(YAM_STATION_TABLETOP_V1)["bounds_m"]
+    ora_table = sim_cell.DEFAULT_WORLD["table"]["top_z_m"]
+    assert ora_table == VP.ORA_TABLE_TOP_Z_M
+    box = VP.workspace(ora, 0.0)
+    assert box["x"] == list(Y.WORKSPACE_X_M) and box["y"] == list(Y.WORKSPACE_Y_M)
+    assert box["z"][1] == Y.WORKSPACE_Z_MAX_M == ora["z"][1]
+    assert box["z"][0] - 0.0 == pytest.approx(ora["z"][0] - ora_table) == pytest.approx(-0.007)
 
 
 def _quat_matrix(q):
