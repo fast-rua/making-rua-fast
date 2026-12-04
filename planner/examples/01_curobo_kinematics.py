@@ -6,35 +6,31 @@ planner.curobo is cuRobo's client (/opt/robot-api/planner/curobo_client.py): pos
 w, x, y, z. A curobo.Pose is a batch (.position n x 3, .quaternion n x 4), from_matrix and from_xyzw its constructors;
 a pose of this robot is a 4 x 4 world matrix of the TCP. Yours go in /workspace.
 
-fork: from ORA's ora/policy/tutorials/primitives-v1/01_curobo_kinematics.py (ORA 09cb6a24f); each change is marked
-`fork:`. Run it in the kernel (`python -m robot.kernel /opt/robot-api/planner/examples/01_curobo_kinematics.py`):
-its names stay in the kernel's namespace, PLANNER among them, for later calls and for kernel.queue(fn). ORA's `robot`
-package is module-level; here every function that reads the robot takes `r`, the call's or the action's connection
-(a kernel call closes the connections it opens).
+Run it in the kernel (`python -m robot.kernel /opt/robot-api/planner/examples/01_curobo_kinematics.py`): its names
+stay in the kernel's namespace, PLANNER among them, for later calls and for kernel.queue(fn). Every function that
+reads the robot takes `r`, the call's or the action's connection (a kernel call closes the connections it opens).
 """
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-import planner                                         # fork: ORA's `robot.curobo` is `planner.curobo` here
+import planner
 from planner import curobo
 
-ARM, MAX_STEP_RAD = "left", 0.25                       # fork: the arm (r.description["arms"]); a line's step
-PLANNER = globals().get("PLANNER") or planner.connect()   # fork: one per kernel, kept in its namespace (two requests)
+ARM, MAX_STEP_RAD = "left", 0.25                       # the arm (r.description["arms"]); a line's step
+PLANNER = globals().get("PLANNER") or planner.connect()   # one per kernel, kept in its namespace (two requests)
 JOINTS = len(PLANNER.joint_names)
-LIMITS = np.asarray(PLANNER.kinematics.get_joint_limits().position)   # fork: (2, joints), ORA's spec.joint_limits_rad.T
-CONTACT_M = 0.0     # fork: the TCP is the pads' centre (MANUAL, Tool point); ORA reads the jaws' contact centre from
-                    # its descriptor file
+LIMITS = np.asarray(PLANNER.kinematics.get_joint_limits().position)   # (2, joints): lower, upper
+CONTACT_M = 0.0     # the jaws' contact centre along the approach from the TCP: the TCP is the pads' centre (MANUAL)
 
 
 def joint_state(r, arm):
-    """fork: ORA's robot.joint_state(arm): the measured joints as the planner's JointState (either arm: the planner's
-    joint i is the arm's joint i)."""
+    """The measured joints as the planner's JointState (either arm: the planner's joint i is the arm's joint i)."""
     return curobo.JointState.from_position(r.state().q(planner.joints(r, arm))[None], joint_names=PLANNER.joint_names)
 
 
 def from_axes(point, approach, jaw_line):
-    """fork: ORA's robot.Pose.from_axes: the TCP at point, its z axis along approach (where the fingers point), its
-    y axis along the jaw line (the jaws close along the TCP's y), as a 4 x 4 world pose."""
+    """The TCP at point, its z axis along approach (where the fingers point), its y axis along the jaw line (the
+    jaws close along the TCP's y), as a 4 x 4 world pose."""
     z = np.asarray(approach, float) / np.linalg.norm(approach)
     y = np.asarray(jaw_line, float) - np.dot(jaw_line, z) * z
     y /= np.linalg.norm(y)
@@ -44,16 +40,16 @@ def from_axes(point, approach, jaw_line):
 
 
 def goal(arm, poses):
-    """World TCP poses (4 x 4) as one goal batch of the planner's tool frame in the arm's base frame (w, x, y, z).
-    fork: the planner's tool frame is the TCP turned by planner.TCP_TO_PLANNER."""
+    """World TCP poses (4 x 4) as one goal batch of the planner's tool frame in the arm's base frame (w, x, y, z);
+    the planner's tool frame is the TCP turned by planner.TCP_TO_PLANNER."""
     base = PLANNER.arm_bases[arm].inverse().multiply(curobo.Pose.from_matrix(
         np.asarray(poses, float).reshape(-1, 4, 4) @ planner.TCP_TO_PLANNER))
     return curobo.GoalToolPose.from_poses({PLANNER.tool_frames[0]: base}, ordered_tool_frames=PLANNER.tool_frames)
 
 
 def tcp_world(arm, rows):
-    """fork: FK of joint rows as world TCP poses (n x 4 x 4): the planner's tool frame carried to the world by the
-    arm's base, turned back to the TCP."""
+    """FK of joint rows as world TCP poses (n x 4 x 4): the planner's tool frame carried to the world by the arm's
+    base, turned back to the TCP."""
     state = PLANNER.compute_kinematics(curobo.JointState.from_position(np.atleast_2d(rows),
                                                                        joint_names=PLANNER.joint_names))
     tool = PLANNER.arm_bases[arm].multiply(state.tool_poses.get_link_pose(PLANNER.tool_frames[0]))
@@ -70,7 +66,7 @@ def free_world():
 def check_frames(r, arm):
     """FK of the measured joints, into the world by the arm's base, against the measured pose: a frame bug shows."""
     state = PLANNER.compute_kinematics(joint_state(r, arm))
-    measured = r.state().ee[arm].T                       # fork: ORA's robot.current().pose(arm)
+    measured = r.state().ee[arm].T
     error_m = float(np.linalg.norm(tcp_world(arm, joint_state(r, arm).position)[0][:3, 3] - measured[:3, 3]))
     print({"fk_vs_measured_m": round(error_m, 4), "collision_spheres": state.robot_spheres.shape[-2]})
 
@@ -90,7 +86,7 @@ def contact_poses(point, approaches, jaw_hint, distance_m, twin=True):
     half-turn about the approach: the same grasp for empty jaws, a different pose for anything held."""
     approaches = np.asarray(approaches, float)
     jaws = [np.asarray(jaw_hint, float) - np.dot(jaw_hint, a) * a for a in approaches]
-    return [from_axes(np.asarray(point) - distance_m * a, a, sign * jaw)          # fork: from_axes above
+    return [from_axes(np.asarray(point) - distance_m * a, a, sign * jaw)
             for a, jaw in zip(approaches, jaws) for sign in ((1.0, -1.0) if twin else (1.0,))]
 
 
@@ -106,7 +102,7 @@ def solve(arm, poses, seed, seeds=4):
 
 def best(result, seed_row):
     """The solved (goal, seed) moving the joints least from seed_row, the last joint (the wrist roll) off its limits."""
-    q, (low, high) = result.solution, LIMITS[:, -1]     # (goals, seeds, joints); fork: the planner's limits
+    q, (low, high) = result.solution, LIMITS[:, -1]     # (goals, seeds, joints)
     cost = np.abs(q - np.asarray(seed_row)).sum(axis=-1) - np.minimum(q[..., -1] - low, high - q[..., -1])
     cost[~result.success] = np.inf
     return tuple(int(i) for i in np.unravel_index(np.argmin(cost), cost.shape)) if np.isfinite(cost).any() else None
@@ -115,7 +111,7 @@ def best(result, seed_row):
 def reach_map(r, arm, dxs, dys):
     """Which x-y offsets (m) from where the tool frame is now it reaches, at its height and turned as measured: the
     whole grid one solve_pose."""
-    here = r.state().ee[arm].T                           # fork: ORA's robot.current().pose(arm)
+    here = r.state().ee[arm].T
     poses = []
     for dx in dxs:
         for dy in dys:
@@ -126,9 +122,8 @@ def reach_map(r, arm, dxs, dys):
 
 
 def free_path(r, arm, pose, start=None):
-    """cuRobo's collision-free route from the measured joints to pose in the loaded world: joint rows, start first.
-    fork: start, a joint row, plans from there instead (where a queued action leaves the arm:
-    kernel.planned_end()[arm])."""
+    """cuRobo's collision-free route to pose in the loaded world, from the measured joints or from start (a joint
+    row: where a queued action leaves the arm, kernel.planned_end()[arm]): joint rows, start first."""
     start = joint_state(r, arm) if start is None else curobo.JointState.from_position(
         np.asarray(start, float)[None], joint_names=PLANNER.joint_names)
     plan = PLANNER.plan_pose(goal(arm, [pose]), start)
@@ -141,13 +136,13 @@ def free_path(r, arm, pose, start=None):
 def straight_path(r, arm, pose, step_m=0.003, start=None):
     """The tool frame in a straight line from where it is to pose, the orientation held: IK of every point in one
     call, then the chain in your loop: each takes its solved seed nearest the last row; a larger step flips a branch.
-    fork: start as free_path's; where it is: the FK of the start row."""
+    start as free_path's."""
     start = joint_state(r, arm) if start is None else curobo.JointState.from_position(
         np.asarray(start, float)[None], joint_names=PLANNER.joint_names)
     here = tcp_world(arm, start.position)[0][:3, 3]
     count = max(2, int(np.ceil(np.linalg.norm(pose[:3, 3] - here) / step_m)))
     line = []
-    for k in range(1, count + 1):                        # fork: 4 x 4 poses, the orientation of pose
+    for k in range(1, count + 1):                        # 4 x 4 poses, the orientation of pose
         T = np.array(pose, float)
         T[:3, 3] = here + (pose[:3, 3] - here) * k / count
         line.append(T)
@@ -165,10 +160,10 @@ def example(r, offset_m=(0.06, 0.04, -0.03)):
     of the approach measured, the jaw line as measured: pose, joints."""
     PLANNER.update_world(free_world())                   # IK checks the world the planner holds: load one first
     check_frames(r, ARM)
-    here, d = r.state().ee[ARM].T, CONTACT_M             # fork: the measured TCP; the contact distance above
-    approach = here[:3, 2]                               # fork: the TCP's z axis is where the fingers point
+    here, d = r.state().ee[ARM].T, CONTACT_M
+    approach = here[:3, 2]                               # the TCP's z axis is where the fingers point
     point = here[:3, 3] + d * approach + np.asarray(offset_m)            # the contact centre, moved
-    poses = contact_poses(point, cone(approach, 30.0), here[:3, 1], d)   # fork: the jaw line is the TCP's y axis
+    poses = contact_poses(point, cone(approach, 30.0), here[:3, 1], d)   # the jaw line is the TCP's y axis
     measured = joint_state(r, ARM)
     turn = np.eye(JOINTS)[-1] * (-np.pi if measured.position[0, -1] > 0 else np.pi)    # the wrist half a turn round
     roll = np.clip(measured.position + turn, *LIMITS)                                  # another branch, in limits
