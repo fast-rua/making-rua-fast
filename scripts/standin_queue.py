@@ -122,7 +122,7 @@ def main():
     notes = meta["notes"]
     fmt = {"long_s": a.long_s, "short_s": a.short_s}
     t_agent = time.time()
-    meta["agent_started_utc"] = ar.utc(t_agent)
+    meta.update(agent_started_utc=ar.utc(t_agent), agent_started_wall=round(t_agent, 3))   # whole seconds, and exact
     rc = []
     with open(os.path.join(run, "logs", "kernel-calls.log"), "w") as log:
         try:

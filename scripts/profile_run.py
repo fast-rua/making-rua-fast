@@ -4,7 +4,8 @@
     python scripts/profile_run.py --table [--json rows.json] RUN [RUN ...]     # + the comparison's table
 
 profile.json's "reported" holds the fields a comparison reports (docs/SPEC.md section 2), for Codex and Pi runs
-alike: the arms' moving share, the kernel's actions (queued ahead, the gaps between them), the model calls' latency
+alike: the task's wall time (the agent's start to its r.finish(); the episode's wall time and its linger apart), the
+arms' moving share over it, the kernel's actions (queued ahead, the gaps between them), the model calls' latency
 (first token and total, median and p90), the push's delivery, whether a budget or the time cut the episode, and
 verdict.json as it is ("the comparison's fields" below says where each comes from). --table prints them as one line
 per run and the medians per arm.
@@ -194,7 +195,7 @@ def summary(p: dict) -> str:
     return "\n".join(lines)
 
 
-# ------------------------------------------------------------------------------------------------ the comparison's fields
+# -------------------------------------------------------------------------------------------- the comparison's fields
 # docs/SPEC.md section 2 ("Reported") and 3.5: profile.json's "reported", one run's fields; --table, a set of runs.
 #
 # Sources, all in the run directory, all optional (a field whose source is missing is null):
@@ -216,12 +217,19 @@ def summary(p: dict) -> str:
 #   "codex-rollout": a Codex run's responses (profile() above), the first token estimated from DECODE_TOK_S.
 # - the push's delivery log (meta.json "action_pushes"): per report, written (the kernel) and delivered (Codex: the
 #   driver call; Pi: when it entered the session, pi_driver.py), and how (in_turn or new_turn).
-# - meta.json (the arm, the window, end_reason) and verdict.json (passed through as it is).
+# - meta.json (the arm, end_reason, the agent's start: agent_started_wall when it is there, else agent_started_utc,
+#   whole seconds) and verdict.json (passed through as it is).
+#
+# The task's wall time (task_wall_s, docs/SPEC.md section 2) runs from the agent's start to its r.finish()
+# (meta.json finished.wall, else verdict.json's): the episode goes on after it, waiting --linger-s for an operator
+# message (episode_wall_s, linger_s). Without a finish it ends at the later of the last model reply's end and the
+# last robot command's end ("end": "last_activity"), or, with neither, at the episode's end ("episode_end"). The arms'
+# moving share is over the task's wall time.
 JOURNAL = os.path.join("workspace", ".robot", "events", "queue.jsonl")
 ACTIONS_CLIENT = "kernel-actions"                       # robot/kernel.py _action_robot's connection name
 CONTENT_EVENTS = re.compile(r"^(text|thinking|toolcall)_(start|delta|end)$")   # a reply's first content (ORA's perf.ts)
 CUT_TIME = {"wall_limit"}                               # meta.json end_reason: the episode's time ran out
-SCHEMA = "ora-async-pi.profile-reported.v1"
+SCHEMA = "ora-async-pi.profile-reported.v2"
 
 
 def _jsonl(path: str) -> list:
@@ -397,7 +405,8 @@ def pi_calls(paths: list) -> list:
     for p in paths:
         for e in _jsonl(p):
             m = e.get("message") if e.get("type") == "message" else None
-            if not isinstance(m, dict) or m.get("role") != "assistant" or not isinstance(m.get("timestamp"), (int, float)):
+            if not isinstance(m, dict) or m.get("role") != "assistant" \
+                    or not isinstance(m.get("timestamp"), (int, float)):
                 continue
             key = (m["timestamp"], m.get("responseId"))
             if key in seen:
@@ -476,7 +485,10 @@ def model_stats(run: str, responses: list) -> dict:
     proxied = proxy_calls(run)
     if proxied:
         ok = [c for c in proxied if c["status"] == 200]
+        ends = [c["start"] + c["total_s"] for c in ok if isinstance(c["start"], (int, float))
+                and isinstance(c["total_s"], (int, float))]
         return {"source": "proxy", "calls": len(ok), "failed": len(proxied) - len(ok),
+                "last_reply_end": max(ends, default=None),
                 "session_calls": len(pi_calls(sessions)) if sessions else None,
                 "total_s": dict(_dist([c["total_s"] for c in ok]), source="proxy"),
                 "ttft_s": dict(_dist([c["ttft_s"] for c in ok]), source="proxy"),
@@ -492,7 +504,9 @@ def model_stats(run: str, responses: list) -> dict:
                 k = min(timed, key=lambda s: abs(s - c["start"]), default=None)
                 if k is not None and abs(k - c["start"]) <= 2.0 and timed[k]["first"] is not None:
                     ttft.append(round(timed[k]["first"] - k, 3))
+        ends = [c["start"] + c["total_s"] for c in calls if c["total_s"] is not None]
         return {"source": "pi-session", "sessions": len(sessions), "calls": len(calls),
+                "last_reply_end": max(ends, default=None),
                 "total_s": dict(_dist(total), source="pi-session"), "ttft_s": dict(_dist(ttft), source=src),
                 "errors": sum(c["stop"] in ("error", "aborted") for c in calls),
                 "tokens": {k: sum(c[k] or 0 for c in calls) for k in ("input", "cached", "output", "reasoning")},
@@ -501,12 +515,13 @@ def model_stats(run: str, responses: list) -> dict:
         total = [max(0.0, r["t_last"] - r["t_req"]) for r in responses]
         ttft = [round(d - min(d, r["out"] / DECODE_TOK_S), 3) for d, r in zip(total, responses)]
         return {"source": "codex-rollout", "calls": len(responses),
+                "last_reply_end": max(r["t_last"] for r in responses),
                 "total_s": dict(_dist(total), source="codex-rollout"),
                 "ttft_s": dict(_dist(ttft), source=f"estimate: total - output tokens / {DECODE_TOK_S:g} tok/s"),
                 "tokens": {"input": sum(r["input"] for r in responses), "cached": sum(r["cached"] for r in responses),
                            "output": sum(r["out"] for r in responses),
                            "reasoning": sum(r["reason"] for r in responses)}}
-    return {"source": None, "calls": 0, "total_s": dict(_dist([]), source=None),
+    return {"source": None, "calls": 0, "last_reply_end": None, "total_s": dict(_dist([]), source=None),
             "ttft_s": dict(_dist([]), source=None)}
 
 
@@ -530,30 +545,50 @@ def cut_by(meta: dict) -> str | None:
     return None
 
 
+def task_end(meta: dict, verdict: dict | None, model: dict, cmds: list, w0: float | None,
+             w1: float | None) -> tuple:
+    """(when the task ended, "finish" | "last_activity" | "episode_end"): the agent's r.finish(), else the later of
+    its last model reply's end and the last robot command's end in the episode, else the episode's end."""
+    fin = (meta.get("finished") or {}).get("wall") or ((verdict or {}).get("finished") or {}).get("wall")
+    if isinstance(fin, (int, float)):
+        return fin, "finish"
+    ends = [c["end"] for c in cmds if (w0 is None or c["end"] >= w0) and (w1 is None or c["end"] <= w1)]
+    ends += [model["last_reply_end"]] if isinstance(model.get("last_reply_end"), (int, float)) else []
+    if ends:
+        return max(ends), "last_activity"
+    return w1, "episode_end"
+
+
 def reported(run: str, meta: dict | None = None, responses: list | None = None) -> dict:
     """The comparison's fields for one run (module section above): docs/SPEC.md section 2, "Reported"."""
     if meta is None:
         meta = json.load(open(os.path.join(run, "meta.json")))
-    w0 = _utc_s(meta.get("agent_started_utc"))
+    w0 = meta.get("agent_started_wall")
+    w0 = w0 if isinstance(w0, (int, float)) else _utc_s(meta.get("agent_started_utc"))
     wall = meta.get("agent_wall_s")
     w1 = (w0 + wall) if (w0 is not None and wall is not None) else _utc_s(meta.get("agent_ended_utc"))
     cmds, clients = robot_commands(robot_requests(run, meta))
-    moving = None
-    if w0 is not None and w1 is not None:
-        moving = sum(max(0.0, min(b, w1) - max(a, w0)) for a, b in _union([(c["start"], c["end"]) for c in cmds]))
     try:
         verdict = json.load(open(os.path.join(run, "verdict.json")))
     except (OSError, ValueError):
         verdict = None
+    model = model_stats(run, responses or [])
+    end, end_by = task_end(meta, verdict, model, cmds, w0, w1)
+    task = (end - w0) if (w0 is not None and end is not None) else None
+    moving = None
+    if w0 is not None and end is not None:
+        moving = sum(max(0.0, min(b, end) - max(a, w0)) for a, b in _union([(c["start"], c["end"]) for c in cmds]))
     cut = cut_by(meta)
     return {"schema": SCHEMA, "run": os.path.basename(os.path.normpath(run)),
             "arm": "pipelined" if meta.get("staggered") else "one at a time",
             "agent": meta.get("agent"), "task": meta.get("task"), "seed": (meta.get("sim") or {}).get("seed"),
-            "clock": meta.get("clock"), "wall_s": wall,
+            "clock": meta.get("clock"), "task_wall_s": round(task, 1) if task is not None else None, "end": end_by,
+            "episode_wall_s": wall,
+            "linger_s": round(wall - task, 1) if (wall is not None and task is not None) else None,
             "arm_moving_s": round(moving, 1) if moving is not None else None,
-            "arm_moving_share": round(moving / wall, 3) if (moving is not None and wall) else None,
+            "arm_moving_share": round(moving / task, 3) if (moving is not None and task) else None,
             "actions": action_stats(kernel_actions(run), cmds, clients),
-            "model": model_stats(run, responses or []),
+            "model": model,
             "pushes": push_stats(run, meta),
             "cut": {"cut": cut is not None, "by": cut, "end_reason": meta.get("end_reason")},
             "verdict": (verdict or {}).get("verdict") if verdict and "verdict" in verdict else
@@ -570,7 +605,9 @@ def _f(x, nd=1, pct=False) -> str:
 def reported_line(r: dict) -> str:
     a, m = r["actions"], r["model"]
     g = a["gap_s"]
-    return (f"  reported: {r['arm']}, wall {_f(r['wall_s'], 0)} s, arms moving {_f(r['arm_moving_share'], pct=True)}; "
+    return (f"  reported: {r['arm']}, task {_f(r['task_wall_s'])} s (to {r['end']}; episode "
+            f"{_f(r['episode_wall_s'])} s, linger {_f(r['linger_s'])} s), arms moving "
+            f"{_f(r['arm_moving_share'], pct=True)} of the task; "
             f"{a['started']} actions, {a['boundaries']} boundaries, {a['queued_ahead']} queued ahead, "
             f"{a['dropped']} dropped; gap median {_f(g['median'], 3)} s p90 {_f(g['p90'], 3)} s; "
             f"{m['calls']} model calls ({m['source']}), TTFT median {_f(m['ttft_s']['median'], 2)} s p90 "
@@ -611,10 +648,10 @@ def _parts(p) -> str | None:
 
 
 COLUMNS = [("run", "run"), ("arm", "arm"), ("success", "success"), ("parts", "parts"), ("rubric", "rubric"),
-           ("wall_s", "wall s"), ("moving", "moving"), ("actions", "actions"), ("boundaries", "bounds"),
+           ("task_wall_s", "task s"), ("moving", "moving"), ("actions", "actions"), ("boundaries", "bounds"),
            ("queued_ahead", "q-ahead"), ("gap_med", "gap med"), ("gap_p90", "gap p90"), ("calls", "calls"),
            ("ttft_med", "TTFT med"), ("ttft_p90", "TTFT p90"), ("total_med", "call med"), ("total_p90", "call p90"),
-           ("ttft_source", "TTFT from"), ("cut", "cut")]
+           ("ttft_source", "TTFT from"), ("end", "task end"), ("cut", "cut")]
 
 
 def table_row(r: dict) -> dict:
@@ -623,13 +660,13 @@ def table_row(r: dict) -> dict:
     return {"run": r["run"], "arm": r["arm"], "success": success,
             "parts": _parts(_find(v, ("parts", "check_parts", "checks"))),
             "rubric": _find(v, ("rubric_level", "rubric", "level")),
-            "wall_s": r["wall_s"], "moving": r["arm_moving_share"], "actions": r["actions"]["started"],
+            "task_wall_s": r["task_wall_s"], "moving": r["arm_moving_share"], "actions": r["actions"]["started"],
             "boundaries": r["actions"]["boundaries"], "queued_ahead": r["actions"]["queued_ahead"],
             "gap_med": r["actions"]["gap_s"]["median"], "gap_p90": r["actions"]["gap_s"]["p90"],
             "calls": r["model"]["calls"], "ttft_med": r["model"]["ttft_s"]["median"],
             "ttft_p90": r["model"]["ttft_s"]["p90"], "total_med": r["model"]["total_s"]["median"],
             "total_p90": r["model"]["total_s"]["p90"], "ttft_source": r["model"]["ttft_s"]["source"],
-            "cut": r["cut"]["by"]}
+            "end": r["end"], "cut": r["cut"]["by"]}
 
 
 def table(rows: list) -> str:

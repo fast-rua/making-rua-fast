@@ -50,11 +50,35 @@ def test_gaps_end_of_one_to_first_command_of_the_next(pi_run):
     assert g["queued_ahead"]["median"] == pytest.approx(0.21) and g["not_queued"]["median"] == 5.5
 
 
-def test_arm_moving_share_is_the_union_of_command_spans(pi_run):
+def test_the_task_ends_at_finish_and_the_moving_share_is_over_it(pi_run):
     r = P.reported(pi_run)
-    # spans 3.9 + 1.89 + 0 (dry run) + 1.69 + 1.0 (another connection) + 0 (refused) + 1.5 = 9.98 s of 30 s
-    assert r["arm_moving_s"] == 10.0 and r["arm_moving_share"] == pytest.approx(9.98 / 30, abs=1e-3)
-    assert r["wall_s"] == 30.0 and r["arm"] == "pipelined"
+    # the agent started at 0, r.finish() at 20.0 (meta.json finished.wall); the episode ran 30.0 s, so 10 s lingered
+    assert (r["task_wall_s"], r["end"], r["episode_wall_s"], r["linger_s"]) == (20.0, "finish", 30.0, 10.0)
+    # spans 3.9 + 1.89 + 0 (dry run) + 1.69 + 1.0 (another connection) + 0 (refused) + 1.5 = 9.98 s of the task's 20
+    assert r["arm_moving_s"] == 10.0 and r["arm_moving_share"] == pytest.approx(9.98 / 20, abs=1e-3)
+    assert r["arm"] == "pipelined"
+
+
+def test_without_a_finish_the_task_ends_at_the_last_activity(pi_run):
+    meta = json.load(open(os.path.join(pi_run, "meta.json")))
+    del meta["finished"]
+    json.dump(meta, open(os.path.join(pi_run, "meta.json"), "w"))
+    r = P.reported(pi_run)
+    # the last model reply ends at 14.0 + 0.52 (the proxy); the last robot command at 17.0: the later
+    assert (r["task_wall_s"], r["end"], r["linger_s"]) == (17.0, "last_activity", 13.0)
+    assert r["arm_moving_share"] == pytest.approx(9.98 / 17, abs=1e-3)
+    os.remove(os.path.join(pi_run, "robotd", "requests.jsonl"))       # no robot command: the model's last reply
+    r = P.reported(pi_run)
+    assert (r["task_wall_s"], r["end"]) == (14.5, "last_activity")
+
+
+def test_a_finish_recorded_only_in_the_verdict(pi_run):
+    meta = json.load(open(os.path.join(pi_run, "meta.json")))
+    del meta["finished"]
+    json.dump(meta, open(os.path.join(pi_run, "meta.json"), "w"))
+    verdict = json.load(open(os.path.join(pi_run, "verdict.json")))
+    json.dump(dict(verdict, finished={"wall": B + 12.25}), open(os.path.join(pi_run, "verdict.json"), "w"))
+    assert (P.reported(pi_run)["task_wall_s"], P.reported(pi_run)["end"]) == (12.2, "finish")
 
 
 def test_model_calls_and_first_tokens_from_the_model_proxy_first(pi_run):
@@ -127,16 +151,19 @@ def test_cut_by(end_reason, by):
 def test_table_medians_per_arm_leave_out_cut_runs(pi_run, tmp_path):
     rows = [P.table_row(P.reported(pi_run))]
     meta = json.load(open(os.path.join(pi_run, "meta.json")))
-    for tag, staggered, reason, wall in (("off-1", False, "agent_done", 40.0), ("off-2", False, "agent_done", 60.0),
-                                         ("off-cut", False, "wall_limit", 900.0)):
+    for tag, reason, finish, wall in (("off-1", "agent_done", 40.0, 100.0), ("off-2", "agent_done", 60.0, 120.0),
+                                      ("off-cut", "wall_limit", None, 900.0)):
         run = tmp_path / tag
         shutil.copytree(pi_run, run)
-        json.dump(dict(meta, staggered=staggered, end_reason=reason, agent_wall_s=wall), open(run / "meta.json", "w"))
+        fin = {"wall": B + finish, "ok": True} if finish else None
+        json.dump(dict(meta, staggered=False, end_reason=reason, agent_wall_s=wall, finished=fin),
+                  open(run / "meta.json", "w"))
         rows.append(P.table_row(P.reported(str(run))))
     text = P.table(rows)
     off = [line for line in text.splitlines() if "median" in line and "one at a time" in line]
-    assert len(off) == 1 and "2 of 3 uncut" in off[0] and "| 50.00 |" in off[0]       # (40 + 60) / 2, not 900
-    assert "| time |" in text
+    # the task's wall time, to r.finish(): (40 + 60) / 2, not the episodes' 100 and 120, nor the cut run's
+    assert len(off) == 1 and "2 of 3 uncut" in off[0] and "| 50.00 |" in off[0]
+    assert "| time |" in text and "| task s |" in text and "| last_activity | time |" in text
 
 
 def test_main_writes_profile_json_and_the_table(pi_run, tmp_path, capsys):
@@ -201,6 +228,8 @@ def test_a_codex_run_keeps_upstreams_profile_and_gains_the_fields(tmp_path):
     assert (m["source"], m["calls"]) == ("codex-rollout", 2)
     # each 2.0 s; decode 282 / 282 = 1.0 s and 141 / 282 = 0.5 s: first token 1.0 and 1.5
     assert m["ttft_s"]["median"] == pytest.approx(1.25) and m["ttft_s"]["source"].startswith("estimate")
+    # no r.finish() and no robot command: the task ends with the last response (5.0); the episode ran 6.0 s
+    assert (p["reported"]["task_wall_s"], p["reported"]["end"], p["reported"]["linger_s"]) == (5.0, "last_activity", 1.0)
     assert "reported:" in P.summary(p)
 
 
@@ -213,3 +242,4 @@ def test_a_run_without_a_model_or_a_journal(tmp_path):
     assert p["error"] == "no model responses found"
     assert p["reported"]["actions"]["started"] == 0 and p["reported"]["model"]["calls"] == 0
     assert p["reported"]["arm_moving_s"] == 0 and p["reported"]["verdict"] is None
+    assert (p["reported"]["task_wall_s"], p["reported"]["end"]) == (10.0, "episode_end")
