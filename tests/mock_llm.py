@@ -8,8 +8,7 @@ names the model.
 
 A reply is {"text": str} (with "finish": "length" for a reply cut off at max_tokens), {"tool": name, "args": dict} (one tool call) or {"status": code} (an HTTP error), with optional "delay" (seconds before the
 stream starts: the model's time) and "gate" (a threading.Event the reply waits for). A callable reply gets the
-request body and returns one. When the script runs out, the reply is {"text": "done"}. prompt_tokens (optional, a
-callable on the request body) sets the prompt tokens every reply's usage reports (default 10). Standard library only.
+request body and returns one. When the script runs out, the reply is {"text": "done"}. Standard library only.
 """
 from __future__ import annotations
 
@@ -22,9 +21,8 @@ MODEL = "mock-model"
 
 
 class MockLLM:
-    def __init__(self, script: list | None = None, prompt_tokens=None):
+    def __init__(self, script: list | None = None):
         self.script, self.requests, self.lock = list(script or []), [], threading.Lock()
-        self.prompt_tokens = prompt_tokens
         self.calls = 0
         outer = self
 
@@ -89,8 +87,7 @@ class MockLLM:
                     event({"content": reply.get("text", "")})
                     finish = reply.get("finish") or "stop"
                 event(finish=finish)
-                prompt = int(outer.prompt_tokens(req)) if outer.prompt_tokens else 10
-                event(usage={"prompt_tokens": prompt, "completion_tokens": 5, "total_tokens": prompt + 5})
+                event(usage={"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})
                 self.wfile.write(b"data: [DONE]\n\n")
                 self.wfile.flush()
                 self.close_connection = True

@@ -40,7 +40,7 @@ What is taken from ORA is leaf code and facts only (6, "Rule").
 - the full manual at the top of AGENTS.md;
 - no sampling temperature in the request, so the server's default applies, as Codex's requests leave it (the B200
   profile's setting since 2026-12-04; `--temperature 0` gives the old shape);
-- `--context vnext` (the default for `--agent pi` since 2026-12-04): ORA's Context vNext;
+- the baseline context handling, `scripts/agent/pi_context.js` (older images become notes, in batches; 6.1);
 - `--attach-views`;
 - `--vision`: ORA's SAM3 and Contact-GraspNet through their APIs;
 - continuous camera video, served by camerad, which is the default in simulation;
@@ -52,6 +52,10 @@ bowl-stacking recipe (bowl measurement, wall grasp, place offsets), and in a `st
 for the evaluated task. `main`'s example 05 is a bowl example too; it is made task-neutral before any `--planner`
 measurement. `--pi-codex-rules` stays as an option, off: it did not beat the server temperature alone, and its runs
 replay from their recorded files.
+
+**Removed on 2026-12-04: Context vNext (`--context vnext`).** The owner dropped the dependency on ORA, and what the
+runs do not use is deleted rather than reimplemented. Runs made with it replay and re-evaluate at the local tag
+`archive/pre-ora-removal-20261204` (main `fb69d5a`).
 
 **Evidence** (`stack_bowls`, realtime simulation, single runs per seed, so these are spreads rather than means):
 
@@ -66,15 +70,15 @@ replay from their recorded files.
 | `vnx`: `def` with `--context vnext` | 0-4 | 2/5 | median 293 s |
 | `tmp`: `def` with the server's temperature | 0-4 | 4/5 | median 172 s; s4 ran 1326 s, 129 calls |
 | `cxt`: `tmp` with `--pi-codex-rules` | 0-4 | 3/5 | median 184 s |
-| `vxt`: `tmp` with `--context vnext` (the default above) | 0-4 | 5/5 | median 160 s, longest 174 s; 95-98% of prompt tokens cached |
+| `vxt`: `tmp` with `--context vnext` | 0-4 | 5/5 | median 160 s, longest 174 s; 95-98% of prompt tokens cached |
 
 **What the runs showed:**
 - The gap was the harness's base prompt, not the simulation or the model. Pi's own system prompt is 2.7 KB of
   coding-assistant text; Codex's is about 14 KB. The 1 KB discipline closes most of the difference.
 - The sampling temperature is the other part: at the server's default 12 of 15 runs succeeded, at 0.0 5 of 10. Codex
   sends none.
-- Context vNext does not lower the request size at these lengths (25-43 calls, prompts up to about 100k tokens with
-  the baseline's image pruning); it keeps the prefix, so fewer tokens are prefilled uncached (median 52k against 77k
+- Context vNext did not lower the request size at these lengths (25-43 calls, prompts up to about 100k tokens with
+  the baseline's image pruning); it kept the prefix, so fewer tokens were prefilled uncached (median 52k against 77k
   per run). Its success difference to `tmp` (5/5 against 4/5) is within the spread.
 - No configuration produced overlap through the queue. Every model, DeepSeek and Astra, in every harness, either
   blocks or starts an action and then waits; `--playbook` does not change that (decision-point replay, 216
@@ -423,7 +427,8 @@ interleaved. A step that does not improve success or wall time is not kept as th
 | 3d | Context: ORA's Context vNext in place of the baseline retention (6.1) | 1–2 days | request bytes, cache hit rate, model time; success unchanged |
 
 Order: 3a and 3b are built in parallel; 3a is measured first, because without perception the agent finds the bowls
-by colour masks, and every later arm is measured with perception on. 3c–3e are independent of each other.
+by colour masks, and every later arm is measured with perception on. 3c–3e are independent of each other. 3d was
+built, measured and removed on 2026-12-04 (section 0).
 
 **ORA evidence readers** go in alongside Phase 3. They are needed before any result is shown in ORA's tools:
 
@@ -469,8 +474,6 @@ Control flow means the Supervisor, typed tools, per-step observations, `wait`, a
 system prompt, the fork uses ORA's own modules and policy text from the pinned checkout (`ORA_PIN`), and writes only
 the adapter the fork's API needs. Where that means:
 
-- **TypeScript.** ORA's TypeScript (`ora-pi/src/context/vnext/`, `play/context_images.ts`) is imported from the pin by
-  the Pi extensions; Node 24 runs `.ts` as ORA's own `ora-pi/src/main.ts` does.
 - **Agent-side Python.** ORA's agent-side Python (`ora/agent/toolkit/` lib and tools, `curobo_client.py`,
   `open_timing.py`) is bound read-only into the sandbox, file by file, or, when it needs the trusted host, runs in
   the host-side proxy.
@@ -481,7 +484,6 @@ Each part reports what could not be reused and why.
 
 Self-built parts of the baseline (track A), to be replaced by ORA's where one exists:
 
-- `pi_context.js`'s retention: by Context vNext in 3d.
 - `[views]` handling: by ORA's image attachment in 3e.
 - `pi_reports.js`/`pi_driver.py`: follow ORA's `play/background.ts` design. They stay until ORA's module can run
   without ORA's Supervisor.
@@ -499,22 +501,9 @@ typed-interface rework.
   - Image retention as upstream's Codex path: the newest 4 images plus the newest `monitor*` image are kept, across
     tool results and pushed action reports; older ones become `[image removed from the history: <path>]`.
   - Implemented as a Pi `context` extension, recorded per request (images kept, images dropped, request bytes).
-- **Phase 3d:** ORA's Context vNext retention (`ora-pi/src/context/vnext/`: aging by byte and token hysteresis,
-  `age.min_saving_ratio` 0.1, so a cached prefix is rewritten rarely), ported as a second `context` extension and
-  selected by flag. Measured by request bytes, prefix-cache hit rate as the endpoint reports it, and model time.
-  - **As built** (branch `phase3d-context`): `--context vnext` (default `baseline`). `scripts/agent/pi_context_vnext.js`
-    imports ORA's engine, timeline model and Pi view from the pin. They are bound into the sandbox file by file, each
-    checked against its sha256 (`scripts/context_vnext.py`; docs/ORA-PIN.md says what is imported and what is not).
-  - The configuration is the scheme `context_vnext_keep`. Once the endpoint counted a request at 100,000 input tokens
-    and 6 more exchanges have left the newest 6, every older exchange ages in one step. A result over 8,192 bytes
-    keeps its size only (`{"externalized":true,"result_bytes":N}`). A result whose whole text is a JSON object also
-    keeps its status fields; Pi's results are command output, so this is rare. An image becomes
-    `[image removed from the history: PATH]`. An aging that would save less than a tenth of the request waits.
-  - Images are vnext's: each image stays until its exchange ages. `pi_context.js`'s batches do not run. Operator
-    messages are never changed.
-  - Each request's record in `pi/driver.jsonl` has `context`: the event (the exchanges aged), the bytes before and
-    after, and whether the previous request's messages are its prefix. `scripts/decision_replay.py context` rebuilds
-    a run's requests in either setting, offline.
+- **Phase 3d:** ORA's Context vNext (`ora-pi/src/context/vnext/`, imported from the pin) as a second `context`
+  extension, `--context vnext`. It did not lower the request size at these task lengths and was removed on
+  2026-12-04 (section 0); the baseline is the only context handling.
 
 ### 6.2 System prompt
 

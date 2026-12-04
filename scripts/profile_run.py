@@ -537,10 +537,10 @@ def push_stats(run: str, meta: dict) -> dict:
 
 def context_stats(run: str, meta: dict) -> dict | None:
     """What the requests carried of the session (Pi runs; None otherwise): the setting (meta.json pi.context:
-    pi_context.js's "baseline" or --context vnext), how many requests repeated the previous request's messages as
-    their prefix (the model proxy's extends_previous, of its chat completions after the first), the endpoint's cached
-    share of the prompt tokens, and what changed a request's earlier messages (pi/driver.jsonl: pi_context.js's prunes,
-    vnext's context events, by request number)."""
+    pi_context.js's "baseline", or "vnext" in runs made with --context vnext before its removal on 2026-12-04), how
+    many requests repeated the previous request's messages as their prefix (the model proxy's extends_previous, of its
+    chat completions after the first), the endpoint's cached share of the prompt tokens, and what changed a request's
+    earlier messages (pi/driver.jsonl: pi_context.js's prunes, vnext's context events, by request number)."""
     pi = meta.get("pi")
     calls = [e for e in _jsonl(os.path.join(run, "pi", "requests.jsonl"))
              if e.get("path") == "/v1/chat/completions" and not e.get("empty")]
