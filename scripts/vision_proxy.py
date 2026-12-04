@@ -15,8 +15,9 @@ no target store. What runs is ORA's own code, called as plain functions (`OraVis
   each service's readiness checked as ORA's launch preflight checks it (`require_ready`);
 - ground: the client's text grounding, then each mask measured by ORA's `lib/perception/measurement.py` (vision_ground's
   mask summary and localization);
-- segment: the client's independent point queries, ORA's `lib/perception/selection.select_masks` (prompted component,
-  IoU merge, per-point budget), each kept mask measured as ground's;
+- segment: the client's independent point queries, ORA's `lib/perception/selection` normalization and IoU merge
+  (`_normalize`, `_deduplicate`) and select_masks's per-point, rank-major order (restated without its delivery caps of
+  12 masks and 5 previews, which are its tool surface's, not the service's), each kept mask measured as ground's;
 - grasps: the target's camera points and the fused scene (`ora.contracts.rgbd_fusion.fuse_sources`), the proposer's
   request, ORA's admission and order (`lib/grasp/learned.learned`) and ORA's compilation to the YAM TCP
   (`lib/grasp/frames.compile_grasp_candidate` with `YAM_TCP_COMPILER_IDENTITIES`), as grasp_plan's query does.
@@ -32,13 +33,15 @@ used. Where its logic sits inside it, the few lines are restated here with their
 - the TCP: ORA compiles to its public YAM TCP (local x the closing line); the robot client's TCP is the station
   model's site (local y the closing line). `site_pose` turns one into the other with ORA's own TCP_AXES_IN_SITE.
 
-The requests are served one at a time (a lock), so at most one is with the services. Every message is logged to ROOT/calls.jsonl: what was asked, digests of its arrays and of the answer, how
+Each service is reached by one request at a time: a lock per service (SAM3 for ground and segment, Contact-GraspNet
+for grasps), so a ground does not wait behind a grasps; hello takes none. Every message is logged to ROOT/calls.jsonl: what was asked, digests of its arrays and of the answer, how
 long it took and the service's own latency. The server is the standard library and numpy; ORA is imported only by
 OraVision.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -62,6 +65,10 @@ HOVER_OFFSET_M = 0.04                                     # host/grasp/compiler_
 GRASP_VOXEL_M, GRASP_MAX_DEPTH_M = 0.005, 2.5             # lib/grasp/scene.py GRASP_FUSION_*
 MIN_CAMERA_POINTS = 16                                    # lib/grasp/scene.py GRASP_BACKEND_MINIMUM_CAMERA_POINTS
 MAX_SCENE_FRAMES = 4
+MAX_PER_POINT = 3                                         # SAM3's multimask answer per point (resident.infer_batch)
+HOVER_RANGE_M = (0.005, 0.10)                             # lib/grasp/frames.py: the compiled approach's bounds for the
+                                                          #   YAM TCP (maximum_approach_m 0.10)
+SERVICE_OF = {"ground": "sam3", "segment": "sam3", "grasps": "contact_graspnet"}
 IDLE_S = 300.0                                            # a connection idle this long between requests is closed
 MESSAGE_S = 30.0                                          # a request begun, or an answer sent, must move within this
 
@@ -227,15 +234,43 @@ class OraVision:
                 arrays[f"points{i}"] = pts
         return {"regions": rows, "meta": _meta(meta)}, arrays
 
+    @staticmethod
+    def select(raw: list, points_uv: list, shape: tuple, k: int) -> tuple:
+        """The masks kept for independent points: each mask cut to its point's 8-connected component and masks of
+        different points with IoU >= 0.9 merged (ORA's selection._normalize and _deduplicate), each point's best k of
+        them, then admitted rank-major (every point's first, then every point's second, best score first within a
+        rank): lib/perception/selection.select_masks's order, restated without its delivery caps (12 masks, 5
+        previews), which are its tool surface's, not the service's. (kept masks, the record of each point)."""
+        from ora.agent.toolkit.interface.modalities.frames import Frame
+        from ora.agent.toolkit.lib.perception.selection import _deduplicate, _normalize
+        normalized, rejected = _normalize(raw, points_uv=points_uv, shape=shape, frame=Frame.pixel("frame"))
+        distinct = _deduplicate(normalized)
+        owned = [[m for m in distinct if any(s["query_index"] == q for s in m.sources)] for q in range(len(points_uv))]
+        kept = [masks[:k] for masks in owned]
+        order, seen = [], set()
+        for rank in range(k):
+            tier = sorted(((masks[rank], q) for q, masks in enumerate(kept) if len(masks) > rank),
+                          key=lambda pair: (-pair[0].backend_score, pair[1]))
+            for item, _ in tier:
+                if id(item) not in seen:
+                    seen.add(id(item))
+                    order.append(item)
+        index = {id(item): i for i, item in enumerate(order)}
+        queries = [{"query_index": q, "point_uv": points_uv[q], "regions": [index[id(m)] for m in kept[q]],
+                    "omitted_over_k": max(0, len(owned[q]) - k)} for q in range(len(points_uv))]
+        return order, {"queries": queries, "rejected_candidates": rejected, "raw_candidate_count": len(raw),
+                       "usable_candidate_count": len(normalized), "distinct_candidate_count": len(distinct)}
+
     def segment(self, rgb, depth, K, T, points_uv: list, k: int):
-        from ora.agent.toolkit.lib.perception.selection import select_masks
         if depth is None:
             raise Refused("invalid_arguments", "segment needs the frame's depth (ORA's point segmentation takes RGB-D)")
+        if type(k) is not int or not 1 <= k <= MAX_PER_POINT:
+            raise Refused("invalid_arguments", f"k must be an integer in 1..{MAX_PER_POINT}: SAM3 answers at most "
+                                               f"{MAX_PER_POINT} masks per point", field="k")
         raw, meta = self._service(lambda: self.segmenter.segment_points(rgb_u8=rgb, depth_m=depth,
                                                                         points_uv=points_uv))
         try:
-            selected, selection = select_masks(raw, points_uv=points_uv, shape=depth.shape, max_candidates=k,
-                                               camera="frame")
+            selected, selection = self.select(raw, points_uv, depth.shape, k)
         except ValueError as e:
             raise Refused("invalid_arguments", str(e)) from None
         calibration = None if T is None else _calibration(K, T)
@@ -287,7 +322,7 @@ class OraVision:
         except ValueError as e:
             raise Refused("grasp_proposal_failed", f"grasp scene: {e}") from None
 
-    def grasps(self, depth, K, T, mask, arm: str, scene: list, k: int, seed):
+    def grasps(self, depth, K, T, mask, arm: str, scene: list, k: int, seed, hover_offset_m: float = HOVER_OFFSET_M):
         from ora.contracts import projection
         from ora.agent.toolkit.lib.geometry.pose_math import quaternion_matrix
         from ora.agent.toolkit.lib.grasp.frames import compile_grasp_candidate
@@ -296,6 +331,11 @@ class OraVision:
             raise Refused("invalid_arguments", "k must be an integer in 1..32 (Contact-GraspNet's pool)", field="k")
         if arm not in self.compilers:
             raise Refused("invalid_arguments", f"arm must be one of {sorted(self.compilers)}", field="arm")
+        if (type(hover_offset_m) not in (int, float) or not
+                HOVER_RANGE_M[0] <= hover_offset_m <= HOVER_RANGE_M[1]):
+            raise Refused("invalid_arguments", f"hover_offset_m must be a number in {HOVER_RANGE_M[0]}.."
+                                               f"{HOVER_RANGE_M[1]} m (ORA's bounds on the YAM TCP's approach)",
+                          field="hover_offset_m")
         if depth is None or T is None:
             raise Refused("invalid_arguments", "grasps needs the frame's depth and pose (T)")
         mask = np.asarray(mask, bool)
@@ -318,8 +358,8 @@ class OraVision:
         metadata["service_identity"] = metadata.pop("_service_identity", None)
         pool = SimpleNamespace(poses_m=arr(out["poses_camera"]), scores=arr(out["scores"]),
                                openings_m=arr(out["openings_m"]), metadata=SimpleNamespace(json=lambda: dict(metadata)))
-        backend = {"id": self.proposer.backend_id, "version": self.proposer.backend_version,
-                   "configuration": dict(self.proposer.configuration())}
+        backend = {"id": self.proposer.backend_id, "version": self.proposer.backend_version,   # learned() reads
+                   "configuration": {**self.proposer.configuration(), "hover_offset_m": float(hover_offset_m)}}
         compiler = self.compilers[arm]
         rows, diagnostics = learned(pool, camera_to_world=np.asarray(T, float), target_ref=ref,
                                     workspace_bounds_m=self.bounds, maximum=k, backend=backend, compiler=compiler)
@@ -366,14 +406,14 @@ def _frame(arrays: dict, prefix: str, need_rgb: bool = True):
 
 
 class Proxy:
-    """The socket the sandbox's client reaches: one thread per connection, one request served at a time, every
+    """The socket the sandbox's client reaches: one thread per connection, one request at a time per service, every
     message logged (module docstring). vision: OraVision, or anything with its describe/ground/segment/grasps."""
 
     def __init__(self, vision, log_path: str, idle_s: float = IDLE_S, message_s: float = MESSAGE_S):
         self.vision, self.idle_s, self.message_s = vision, float(idle_s), float(message_s)
         self.log = open(log_path, "a")
         self.log_lock = threading.Lock()
-        self.serve_lock = threading.Lock()
+        self.locks = {name: threading.Lock() for name in set(SERVICE_OF.values())}
         self.connections = 0
         self.srv = None
         self.stopping = threading.Event()
@@ -450,7 +490,8 @@ class Proxy:
                              "arrays": array_digests(arrays)}}
         out = {}
         try:
-            with self.serve_lock:
+            lock = self.locks.get(SERVICE_OF.get(op)) or contextlib.nullcontext()
+            with lock:
                 entry["waited_ms"] = round((time.time() - t0) * 1000, 2)
                 if op == "hello":
                     reply = {"ok": True, **self.vision.describe()}
@@ -477,7 +518,8 @@ class Proxy:
                             raise Refused("invalid_arguments", f"scene frame {i}: needs depth and T")
                         scene.append((f"scene{i}", d, k_, t_))
                     result, out = self.vision.grasps(depth, K, T, arrays["mask"], params.get("arm"), scene,
-                                                     params.get("k", 3), params.get("seed"))
+                                                     params.get("k", 3), params.get("seed"),
+                                                     params.get("hover_offset_m", HOVER_OFFSET_M))
                     reply = {"ok": True, **result}
                 else:
                     raise Refused("unknown_op", f"unknown op {op!r}: hello, ground, segment or grasps")

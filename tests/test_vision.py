@@ -71,7 +71,7 @@ class Stand:
         return {"regions": [{"point_uv": points_uv[0], "score": 0.5, "sources": [], "normalization": {},
                              "localization": None, "mask_summary": None}], "selection": {}, "meta": {}}, {"mask0": mask}
 
-    def grasps(self, depth, K, T, mask, arm, scene, k, seed):
+    def grasps(self, depth, K, T, mask, arm, scene, k, seed, hover_offset_m=0.04):
         self._enter("grasps", mask.shape, mask.dtype.name, arm, [s[0] for s in scene], k, seed)
         Tc, pre = np.eye(4), np.eye(4)
         pre[2, 3] = 0.04
