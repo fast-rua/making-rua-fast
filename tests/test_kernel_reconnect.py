@@ -34,6 +34,14 @@ def test_a_robot_kept_across_kernel_calls_reconnects_and_close_stays_closed(tmp_
         assert b.stdout.count("[robot] reconnected") == 1          # once per call, then it stays open in that call
         c = call("print('third', r.state().t > 0)\n")              # closed again at b's end, reopened again
         assert c.returncode == 0 and "[robot] reconnected" in c.stdout and "third True" in c.stdout
+        e = call("r.state()\nr._moved = True\n")                  # used and as if it moved: [state] as the call ends
+        assert "[state]" in e.stdout, e.stdout + e.stderr
+        f = call("print('read only', r.state().t > 0)\n")         # reopened, only read: no [state], no motion hooks
+        assert "read only True" in f.stdout and "[state]" not in f.stdout, f.stdout
+        g = call("good = r.addr\nr.addr = 'unix:/nonexistent/robot.sock'\n"
+                 "try:\n    r.state()\nexcept OSError as e:\n    print('refused', type(e).__name__)\n"
+                 "r.addr = good\nprint('after', r.state().t > 0)\n")    # a failed reopen is tried again on next use
+        assert "refused" in g.stdout and "after True" in g.stdout, g.stdout + g.stderr
         d_ = call("r.close()\nr.state()\n")
         assert d_.returncode == 1 and "closed with close()" in d_.stderr, d_.stdout + d_.stderr
     finally:

@@ -432,15 +432,19 @@ class Robot:
             raise RobotError("this robot connection was closed with close(); robot.connect() opens a new one")
         if not self._kernel_closed:
             return
-        self._kernel_closed = False
+        self.sock = rpc.connect(self.addr)      # a failure here leaves it closed-by-the-kernel: tried again next use
+        self._cam = None
+        self._kernel_closed = False             # (cleared before hello, which goes through _call)
+        try:
+            self._call("hello", program={"argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid()},
+                       **({"client": self.name} if self.name else {}))
+        except BaseException:
+            self._kernel_close()
+            raise
         call = globals().get("_KERNEL_CALL")
         if call is not None and getattr(call, "opened", None) is not None:
             call.opened.append(self)
-        self.sock = rpc.connect(self.addr)
-        self._cam = None
         _LATEST[:] = [weakref.ref(self)]
-        self._call("hello", program={"argv": sys.argv, "cwd": os.getcwd(), "pid": os.getpid()},
-                   **({"client": self.name} if self.name else {}))
         print("[robot] reconnected: the kernel call that opened this connection had closed it as it ended",
               flush=True)
 
@@ -454,6 +458,7 @@ class Robot:
                 pass
         self._cam = None
         self._kernel_closed = True
+        self._moved = False                     # the next call that uses it moved the arms only if it sends a command
 
     def _call(self, op, **kw):
         self._ensure_open()
