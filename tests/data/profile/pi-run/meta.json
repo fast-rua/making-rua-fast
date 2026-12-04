@@ -43,5 +43,10 @@
    "file": "3-0003-action-a5.json",
    "written": 1796360417.3
   }
- ]
+ ],
+ "finished": {
+  "wall": 1796360420.0,
+  "summary": "stacked",
+  "ok": true
+ }
 }
