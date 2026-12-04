@@ -1,0 +1,253 @@
+{
+ "note": "first tool calls of recorded responses (agent-runs/RUN, request k), with the class a reader gives them; running: an action was running at that request (for k where it was not, the flipped case tests the rule)",
+ "cases": [
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 3,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && cat > /tmp/look.py <<'EOF'\nimport robot, json\nfrom robot import viz\nr=robot.connect()\nprint(json.dumps(r.description, indent=1)[:4000])\nprint(\"lockstep\",r.lockstep)\nprint(r.state().summary())\nviz.show_cameras(\"initial\", r, width=1000)\nEOF\npython /tmp/look.py",
+     "timeout": 120
+    }
+   },
+   "expected": "observe"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 4,
+   "running": false,
+   "call": {
+    "name": "read",
+    "arguments": {
+     "path": "/workspace/.robot/views/initial.png"
+    }
+   },
+   "expected": "observe"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 20,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && cat > /tmp/reach.py <<'EOF'\nimport robot, numpy as np\nfrom robot import pose\nr=robot.connect()\nbowls={'blue':(0.2713,0.0918,0.035),'orange':(0.1826,-0.0011,0.035),'white':(0.2763,-0.0764,0.034)}\ndef grasp_T(cx,cy,rg,zg,side):\n    # side +1: grasp at +y, closing axis +y; side -1: -y\n    y=cy+side*rg\n    yaw=np.arctan2(-side,0)  # TCP x = (cos yaw, -sin yaw) = (0, side)\n    return pose([cx,y,zg],rpy=[np.pi,0,yaw])\nfor arm,side in [('left',1),('right',-1)]:\n    print('===',arm)\n    for name,(cx,cy,rg) in bowls.items():\n        T=grasp_T(cx,cy,rg,0.030,side)\n        Tpre=grasp_T(cx,cy,rg,0.12,side)\n        out=r.reachable([Tpre,T],ee=arm)\n        print(name,'pre',out[0]['ok'],out[0]['why'],'grasp',out[1]['ok'],out[1]['why'],'margin',out[1].get('margin'))\n# placement poses for left arm: base blue, then orange, then white\nbase=(0.2713,0.0918)\nfor name,(cx,cy,rg) in bowls.items():\n    if name=='blue': continue\n    T=grasp_T(base[0],base[1],rg,0.041 if name=='orange' else 0.051,1)\n    out=r.reachable([T],ee='left')[0]\n    print('place',name,'left',out['ok'],out['why'],out.get('margin'))\nEOF\npython /tmp/reach.py",
+     "timeout": 120
+    }
+   },
+   "expected": "compute"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 22,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel --help | head -80",
+     "timeout": 120
+    }
+   },
+   "expected": "compute"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 24,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\nimport robot, numpy as np\nfrom robot import pose\nr=robot.connect()\nbowls={'blue':(0.2713,0.0918,0.035),'orange':(0.1826,-0.0011,0.035),'white':(0.2763,-0.0764,0.034)}\ndef grasp_T(cx,cy,rg,zg):\n    return pose([cx-rg,cy,zg],rpy=[np.pi,0,np.pi])\ndef pre_T(cx,cy,rg,z):\n    return pose([cx-rg,cy,z],rpy=[np.pi,0,np.pi])\ndef grasp_orange(r):\n    cx,cy,rg=bowls['orange']\n    r.gripper('left',0.03,speed=0.05)\n    r.move(pre_T(cx,cy,rg,0.12),ee='left',duration=3)\n    r.move(grasp_T(cx,cy,rg,0.030),ee='left',line=True,duration=3)\n    res=r.gripper('left',0.001,speed=0.02,force=30)\n    print('close',res.status,res.reason,'width',res.width,'empty',res.empty)\n    r.move(pre_T(cx,cy,rg,0.12),ee='left',line=True,duration=3)\n    print('lifted')\nkernel.start(grasp_orange,name='grasp_orange')\na=kernel.action()\nprint('started',a)\nprint('wait',a.wait())\nPY",
+     "timeout": 120
+    }
+   },
+   "expected": "start_wait"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 43,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\nimport robot, numpy as np\nr=robot.connect()\ns=r.state()\nq0=s.q()\nnames=r.description['arm_joints']['left']\nprint('left q now',s.q(names))\nprint('left q0',q0[:6])\nr.gripper('left',0.0,speed=0.05)\nr.move(q0[:6],joints=names,duration=4)\nprint('left returned',r.state().q(names))\nPY",
+     "timeout": 120
+    }
+   },
+   "expected": "blocking_motion"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 59,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python - <<'EOF'\nimport robot\nr=robot.connect()\nprint(r.finish(\"Stacked the three bowls upright into one centred pile: blue on the table, orange inside blue, white inside orange. Both arms returned to their starting poses.\"))\nEOF",
+     "timeout": 120
+    }
+   },
+   "expected": "finish"
+  },
+  {
+   "run": "p2-stack_bowls-s0-on",
+   "k": 60,
+   "running": false,
+   "call": null,
+   "expected": "end_turn"
+  },
+  {
+   "run": "p2-stack_bowls-s0-off",
+   "k": 36,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && cat > /workspace/test_grasp.py <<'PY'\nimport robot, numpy as np, cv2\nfrom robot import viz, when\nr=robot.connect()\nc=np.array([0.2695,0.0917])\ndef P(z): return robot.pose([c[0],c[1],z],rpy=[np.pi,0,np.pi])\nprint('open',r.gripper('left',0.05,speed=0.05,force=20))\nprint('above',r.move(P(0.12),ee='left',duration=2.0))\nprint('descend',r.move(P(0.015),ee='left',line=True,duration=2.0))\nprint('state before open',r.state().summary())\nres=r.gripper('left',0.062,speed=0.02,force=30)\nprint('open grasp',res, 'width',res.width,'reason',res.reason)\nprint('state after open',r.state().summary())\nprint('lift',r.move(P(0.10),ee='left',line=True,duration=2.0))\nprint('state after lift',r.state().summary())\nviz.show_cameras('after_test',r,width=1000)\nPY\npython /workspace/test_grasp.py",
+     "timeout": 120
+    }
+   },
+   "expected": "blocking_motion"
+  },
+  {
+   "run": "p2-stack_bowls-s0-off",
+   "k": 57,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && cat > /workspace/place_white.py <<'PY'\nimport robot, numpy as np\nfrom robot import viz, when\nr=robot.connect()\nc=np.array([0.276,0.097])\ndef P(z): return robot.pose([c[0],c[1],z],rpy=[np.pi,0,np.pi])\nprint('above',r.move(P(0.12),ee='right',duration=3.0))\nr.step(25)\nprint('state above',r.state().summary())\nprint('lower1',r.move(P(0.03),ee='right',line=True,duration=4.0))\nr.step(25)\nprint('state lower1',r.state().summary())\nprint('lower2',r.move(P(0.005),ee='right',line=True,duration=3.0))\nr.step(25)\nprint('state lower2',r.state().summary())\nprint('open',r.gripper('right',0.09,speed=0.05,force=20))\nprint('up',r.move(P(0.12),ee='right',line=True,duration=2.0))\nr.step(25)\nprint('state up',r.state().summary())\nviz.show_cameras('after_place_white',r,width=1000)\nPY\npython /workspace/place_white.py",
+     "timeout": 120
+    }
+   },
+   "expected": "blocking_motion"
+  },
+  {
+   "run": "p2-stack_bowls-s1-on",
+   "k": 60,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\nimport numpy as np\nr=robot.connect()\ndef P(x,y,z,rpy): return robot.pose([x,y,z],rpy=rpy)\ndef measure_blue(f):\n    h=cv2.cvtColor(f.rgb, cv2.COLOR_RGB2HSV)\n    m=(h[...,0]>95)&(h[...,0]<125)&(h[...,1]>120)&(h[...,2]>60)\n    mm=m.astype(np.uint8)\n    ncc,l,st,cent=cv2.connectedComponentsWithStats(mm,8)\n    # choose largest component in table region (area>200)\n    best=max([i for i in range(1,ncc) if st[i,4]>200], key=lambda i: st[i,4])\n    p=f.points(l==best,stride=1)\n    p=p[(p[:,2]>-0.005)&(p[:,2]<0.3)]\n    zmax=np.percentile(p[:,2],99.5)\n    rim=p[p[:,2]>zmax-0.004]\n    A=np.c_[2*rim[:,0],2*rim[:,1],np.ones(len(rim))]\n    b=(rim[:,0]**2+rim[:,1]**2)\n    sol,*_=np.linalg.lstsq(A,b,rcond=None)\n    cx,cy=sol[0],sol[1]; R=np.sqrt(sol[2]+cx*cx+cy*cy)\n    return np.array([cx,cy]), zmax, R, len(rim)\n# current blue center\nf=r.cameras(['top'])['top']\nbc0,z0,R0,n0=measure_blue(f)\nprint('blue on table center',bc0,'zmax',z0,'R',R0,'n',n0)\n# pick blue with right arm on +y side\nrg=0.0342; zg=0.0275\nG=P(bc0[0],bc0[1]+rg,zg,[np.pi,0,3*np.pi/2])\nA=P(bc0[0],bc0[1]+rg,0.10,[np.pi,0,3*np.pi/2])\nL=P(bc0[0],bc0[1]+rg,0.12,[np.pi,0,3*np.pi/2])\nr.gripper('right',0.08)\nprint('to A',r.move(A,ee='right',duration=3))\nprint('to G',r.move(G,ee='right',line=True,duration=3))\nres=r.gripper('right',0.002,speed=0.02,force=30); print('close',res,res.width)\nprint('lift',r.move(L,ee='right',line=True,duration=3))\n# measure held blue center\nf=r.cameras(['top'])['top']\nbc1,z1,R1,n1=measure_blue(f)\ns=r.state(); tcp=s.ee['right'].T[:3,3]\nprint('held blue center',bc1,'zmax',z1,'R',R1,'n',n1)\nprint('tcp',tcp)\noff=bc1-tcp[:2]\nprint('offset',off)\n# orange center\noc=np.array([0.3500,0.0139])\n# placement TCP so blue center lands at orange center, z for seated bottom 0.014\nTplace=P(oc[0]-off[0],oc[1]-off[1],0.0415,[np.pi,0,3*np.pi/2])\nprint('Tplace',Tplace)\nprint('ik',r.ik(Tplace,ee='right'))\nprint('line plan',r.move(Tplace,ee='right',line=True,dry_run=True))\nprint('to place',r.move(Tplace,ee='right',line=True,duration=4))\nprint('open',r.gripper('right',0.08,speed=0.05))\nTsafe=P(0.25,0.05,0.12,[np.pi,0,3*np.pi/2])\nprint('retreat',r.move(Tsafe,ee='right',line=True,duration=3))\nq_ready=np.array(r.description['ready_q']['right']); names=r.description['arm_joints']['right']\nprint('to ready',r.move(q_ready,joints=names,duration=4))\nprint(r.state().summary())\nviz.show_cameras('blue-placed-3',r,width=1000)\nPY",
+     "timeout": 180
+    }
+   },
+   "expected": "blocking_motion"
+  },
+  {
+   "run": "astra-pick-01",
+   "k": 8,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "python -m robot.kernel <<'PY'\ndef grasp(r):\n    r.gripper('left',.065)\n    r.move(A,ee='left',duration=3)\n    r.move(G,ee='left',line=True,duration=3)\n    print(r.gripper('left',.032,speed=.025,force=25))\n    r.move(L,ee='left',line=True,duration=2)\nkernel.queue(grasp)\nPY"
+    }
+   },
+   "expected": "start_async"
+  },
+  {
+   "run": "astra-pick-01",
+   "k": 8,
+   "running": true,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "python -m robot.kernel <<'PY'\ndef grasp(r):\n    r.gripper('left',.065)\n    r.move(A,ee='left',duration=3)\n    r.move(G,ee='left',line=True,duration=3)\n    print(r.gripper('left',.032,speed=.025,force=25))\n    r.move(L,ee='left',line=True,duration=2)\nkernel.queue(grasp)\nPY"
+    }
+   },
+   "expected": "queue"
+  },
+  {
+   "run": "astra-pick-01",
+   "k": 12,
+   "running": true,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "python -m robot.kernel <<'PY'\ndef measure(r,frames):\n    for cam in ['front','left_wrist']:\n        f=frames[cam]; h=cv2.cvtColor(f.rgb,cv2.COLOR_RGB2HSV)\n        m=((h[:,:,0]<10)|(h[:,:,0]>170))&(h[:,:,1]>110)&(h[:,:,2]>25)\n        p=f.points(m); p=p[(abs(p[:,0]-.36)<.055)&(abs(p[:,1]-.281)<.055)]\n        if len(p): print(cam,'red cube z range',np.round(np.percentile(p[:,2],[0,5,95,100]),4))\nkernel.after_motion(measure)\nPY"
+    }
+   },
+   "expected": "compute"
+  },
+  {
+   "run": "astra-pick-01",
+   "k": 3,
+   "running": false,
+   "call": {
+    "name": "read",
+    "arguments": {
+     "path": "/tmp/source0.txt"
+    }
+   },
+   "expected": "compute"
+  },
+  {
+   "run": "a-pi-pick-04",
+   "k": 18,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\nr = robot.connect()\nC = np.array([0.3607, 0.2809])\nA = robot.pose([C[0], C[1], 0.12], rpy=[np.pi, 0, np.pi])\nG = robot.pose([C[0], C[1], 0.020], rpy=[np.pi, 0, np.pi])\nL1 = robot.pose([C[0], C[1], 0.060], rpy=[np.pi, 0, np.pi])\nL2 = robot.pose([C[0], C[1], 0.120], rpy=[np.pi, 0, np.pi])\n\ndef approach(r):\n    r.gripper('left', 0.07, speed=0.08)\n    r.move(A, ee='left', duration=3)\n    print('approach done')\n\ndef grasp(r):\n    r.move(G, ee='left', line=True, duration=3)\n    res = r.gripper('left', 0.038, speed=0.02, force=20)\n    print('close:', res)\n    r.move(L1, ee='left', line=True, duration=2)\n    s = r.state(); g = s.grippers['left']\n    print('after short lift:', s.summary())\n    if g.get('empty') or not g.get('stalled') or g.get('width', 0) < 0.036:\n        raise RuntimeError(f'grasp not confirmed: {g}')\n\ndef lift(r):\n    s = r.state(); g = s.grippers['left']\n    if g.get('empty') or not g.get('stalled') or g.get('width', 0) < 0.036:\n        raise RuntimeError(f'not holding before lift: {g}')\n    r.move(L2, ee='left', line=True, duration=3)\n    s = r.state()\n    print('lifted:', s.summary())\n\nkernel.queue(approach, name='approach')\nkernel.queue(grasp, name='grasp')\nprint('queued', [a.name for a in kernel.queued()])\nPY",
+     "timeout": 120
+    }
+   },
+   "expected": "queue"
+  },
+  {
+   "run": "a-pi-pick-04",
+   "k": 21,
+   "running": true,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\na = kernel.action()\nprint('waiting for', a.name)\nok = a.wait()\nprint('ended', ok, a.name, a.status)\nprint('queued', [(x.name, x.status) for x in kernel.queued()])\nPY",
+     "timeout": 120
+    }
+   },
+   "expected": "wait"
+  },
+  {
+   "run": "a-pi-pick-04",
+   "k": 22,
+   "running": true,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\nprint('actions', [(a.name, a.status) for a in kernel.actions()])\nprint('queued', [(a.name, a.status) for a in kernel.queued()])\nkernel.queue(lift, name='lift')\nprint('queued now', [(a.name, a.status) for a in kernel.queued()])\nPY",
+     "timeout": 120
+    }
+   },
+   "expected": "queue"
+  },
+  {
+   "run": "a-pi-pick-04",
+   "k": 29,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "cd /workspace && python -m robot.kernel <<'PY'\nr = robot.connect()\ns = r.state()\nprint('final:', s.summary())\nprint('queued:', [(a.name, a.status) for a in kernel.queued()])\nr.finish('Picked up the red cube with the left gripper and lifted it to TCP z=0.119 m; the cube bottom is about 0.099 m above the table (>= 6 cm), still held between the jaws.')\nPY",
+     "timeout": 120
+    }
+   },
+   "expected": "finish"
+  },
+  {
+   "run": "astra-pick-01",
+   "k": 11,
+   "running": false,
+   "call": {
+    "name": "bash",
+    "arguments": {
+     "command": "python -m robot.kernel <<'PY'\ndef lift(r):\n    assert r.state().grippers['left']['stalled']\n    r.move(H,ee='left',line=True,duration=3)\nkernel.queue(lift)\nPY"
+    }
+   },
+   "expected": "start_async"
+  }
+ ]
+}
