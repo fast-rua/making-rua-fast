@@ -13,6 +13,24 @@ Supersedes the withdrawn ORA-based draft (`docs/design/ora-pico-realtime.md` on 
 
 ORA is a pinned library. Everything after the baseline is added one piece at a time and measured against it.
 
+**The core, which no later step changes (owner, 2026-12-03):**
+
+- a persistent kernel;
+- continuous camera video the agent can look back into;
+- an agent that freely chooses what it pulls (calls it makes when it wants) and what is pushed to it (action
+  reports, hooks, watches, looks);
+- one free session.
+
+Nothing of ORA's synchronous design comes back:
+
+- no Supervisor in the action path;
+- no observation published per step;
+- no typed tool layer or ToolSurface schemas;
+- no `wait` tool or step lists;
+- no mandatory call sequences.
+
+What is taken from ORA is leaf code and facts only (6, "Rule").
+
 ---
 
 ## 1. Why a new baseline
@@ -56,6 +74,7 @@ Every comparison is between arms of this one system. The first one, and the mode
 | Clock | real wall clock: robotd `--realtime`, so model time costs robot time as on the cell |
 | Model | DeepSeek through one provider for every run (3.3) |
 | Runs | ≥ 5 per arm, interleaved on/off, same host, same hours (the endpoint's latency changes over a day) |
+| Cameras | continuous video on (upstream's `--streams-fps 6 --streams-depth-fps 3`, which the agent reads back through `robot.recording`). It is part of the core, not an optional recorder. The control-tick jitter it causes is fixed in the system: the simulated station renders in a camera process of its own, as upstream's `camerad` does on the real cell, not by turning video off. The runs of 2026-12-03 with `--streams-fps 0` lacked it. |
 | Episode end | the agent's `r.finish()`. Runs pass `--linger-s 5` (the default 60 s waits for an operator message after the last turn; in a-pi-pick-01 it was 60 of 113 s) |
 | Reported | ORA check parts and rubric level; task wall time (agent start to `r.finish()`, `task_wall_s`), with the episode's wall and its linger apart; arm moving share over the task wall time; actions started while another ran (queued ahead); gap between consecutive actions; model calls; per-call model latency (TTFT and total, median and p90) per arm, so a difference in endpoint latency between arms is visible; episodes cut by a budget, separately |
 
@@ -371,7 +390,16 @@ by colour masks, and every later arm is measured with perception on. 3c–3e are
 
 ## 6. The agent side: context, system prompt, tools, tutorial layer
 
-**Rule (owner, 2026-12-03): reuse ORA's code; do not build a parallel version.** For tools, context management and the
+**Rule (owner, 2026-12-03): reuse ORA's leaf code; do not build a parallel version, and do not bring back ORA's control flow.** Leaf code means:
+
+- service clients;
+- perception and grasp math;
+- the planner;
+- retiming;
+- context retention;
+- physical facts about the cell.
+
+Control flow means the Supervisor, typed tools, per-step observations, `wait`, and required sequences. For tools, context management and the
 system prompt, the fork uses ORA's own modules and policy text from the pinned checkout (`ORA_PIN`), and writes only
 the adapter the fork's API needs. Where that means:
 
