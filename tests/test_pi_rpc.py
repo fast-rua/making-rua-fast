@@ -2,13 +2,15 @@
 against a scripted model (tests/mock_llm.py): no real model, no sandbox, no robot. Skipped where node or Pi's
 node_modules ($PI_MODULES, else $ROBOT_HOME/pi/node_modules) are missing. Checks what the fake Pi of
 test_pi_driver.py assumes about Pi, and the extensions: every delivered message is written once to Pi's session file
-and is in every model request after it; image retention; the write guard; the bash time limit; the note after a reply
-cut off at max_tokens; the request shape (temperature); --attach-views (pi_views.js): a bash call's [views] images in
-the next request, as `read` sends them, and retained as every other image."""
+and is in every model request after it; the context handling (pi_context.js, our copy of ORA's Context vNext: a long
+session ages as ORA's code did, and dr_requests.py rebuilds every request of it byte for byte); the write guard; the
+bash time limit; the note after a reply cut off at max_tokens; the request shape (temperature); --attach-views
+(pi_views.js): a bash call's [views] images in the next request, as `read` sends them, and aged as every other image."""
 import base64
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -20,8 +22,10 @@ import pytest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts", "agent"))
+sys.path.insert(0, os.path.join(REPO, "scripts", "decision"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import dr_requests as R                                             # noqa: E402
 from mock_llm import MODEL, MockLLM                                 # noqa: E402
 from pi_driver import PiDriver                                      # noqa: E402
 from robot.images import write_png                                  # noqa: E402
@@ -38,17 +42,17 @@ pytestmark = pytest.mark.skipif(not (os.path.exists(PI_CLI) and os.path.exists(N
 class Episode:
     """Pi in RPC mode on the mock model, in tmp/ws, driven by PiDriver; the launcher's tick in a thread."""
 
-    def __init__(self, tmp, script, env=None, extra=()):
+    def __init__(self, tmp, script, env=None, extra=(), tokens=None, window=(100000, 1000)):
         self.tmp, self.ws = tmp, str(tmp / "ws")
         os.makedirs(self.ws, exist_ok=True)
         agent = tmp / "agent"
         agent.mkdir()
         open(os.path.join(self.ws, "AGENTS.md"), "w").write("# Task\n\nA test.\n")
-        self.llm = MockLLM(script)
+        self.llm = MockLLM(script, prompt_tokens=tokens)
         (agent / "models.json").write_text(json.dumps({"providers": {"mock": {
             "baseUrl": self.llm.url, "api": "openai-completions", "apiKey": "episode-token",
             "models": [{"id": MODEL, "name": MODEL, "reasoning": True, "input": ["text", "image"],
-                        "contextWindow": 100000, "maxTokens": 1000,
+                        "contextWindow": window[0], "maxTokens": window[1],
                         "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
                         "compat": {"supportsDeveloperRole": False, "supportsStore": False,
                                    "maxTokensField": "max_tokens", "supportsReasoningEffort": True}}]}}}))
@@ -98,10 +102,16 @@ class Episode:
             self.p.kill()
         self.llm.close()
 
-    def session(self) -> list:
+    def session_file(self) -> str:
         files = glob.glob(os.path.join(self.sessions, "**", "*.jsonl"), recursive=True)
         assert len(files) == 1, files
-        return [json.loads(line) for line in open(files[0])]
+        return files[0]
+
+    def session(self) -> list:
+        return [json.loads(line) for line in open(self.session_file())]
+
+    def log(self, kind: str) -> list:
+        return [r for r in (json.loads(line) for line in open(self.tmp / "driver.jsonl")) if r.get("type") == kind]
 
     def check(self, recs, errors=()):
         """Each message once in the session file, and in every request from the first that carries it (found by
@@ -165,16 +175,14 @@ def test_abort_with_reports_pending(episode):
     e.check(recs, errors=("This operation was aborted",))     # the aborted run's last reply
 
 
-def test_images_newest_four_and_one_monitor_kept(episode, tmp_path):
-    """Seven images handed over at once, past a cutoff of 5: the newest 4 and the newest monitor image stay."""
-    e = episode([{"tool": "bash", "args": {"command": "sleep 0.3"}}] * 3 + [{"text": "seen"}],
-                env={"ORA_PI_PRUNE_AFTER": "5", "ORA_PI_KEEP_IMAGES": "4"})
+def test_images_of_reports_stay_until_their_exchange_ages(episode, tmp_path):
+    """Seven images handed over at once: under the aging threshold every one stays in every later request."""
+    e = episode([{"tool": "bash", "args": {"command": "sleep 0.3"}}] * 3 + [{"text": "seen"}])
     views = tmp_path / "ws" / "views"
     views.mkdir(parents=True)
     paths = []
     for k in range(7):
-        name = f"monitor-left-{k}.png" if k in (1, 4) else f"after-{k}.png"
-        p = str(views / name)
+        p = str(views / (f"monitor-left-{k}.png" if k in (1, 4) else f"after-{k}.png"))
         write_png(p, np.full((8, 8, 3), 40 * k, np.uint8))
         paths.append(p)
     e.wait_for(lambda: e.drv.runs >= 1)
@@ -183,44 +191,168 @@ def test_images_newest_four_and_one_monitor_kept(episode, tmp_path):
     e.wait_finished()
     e.check(recs)
     last = e.llm.requests[-1]["messages"]
-    images = [c for m in last if isinstance(m.get("content"), list) for c in m["content"]
-              if c.get("type") == "image_url"]
-    notes = [c["text"] for m in last if isinstance(m.get("content"), list) for c in m["content"]
-             if c.get("type") == "text" and c["text"].startswith("[image removed from the history")]
-    assert len(images) == 5                                 # after-6, -5, -3, -2 and monitor-left-4
-    assert sorted(notes) == sorted(f"[image removed from the history: {paths[k]}]" for k in (0, 1))
-    recs_seen = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"request"' in l]
-    assert recs_seen[-1]["images_kept"] == 5 and recs_seen[-1]["images_removed"] == 2
+    assert len(_image_urls(last)) == 7 and "[image removed from the history" not in json.dumps(last)
+    recs_seen = e.log("request")
+    assert recs_seen[-1]["images_kept"] == 7 and recs_seen[-1]["images_removed"] == 0
+    assert recs_seen[-1]["context"]["setting"] == "vnext_keep" and recs_seen[-1]["context"]["event"] is None
+    assert e.drv.stats["context"] == {"requests": len(recs_seen), "events": [], "errors": 0}
 
 
-def test_images_are_pruned_in_batches_and_requests_keep_their_prefix(episode, tmp_path):
-    """One image per model call (read), a cutoff every 5 new images, keeping 4 (and 1 monitor): images are replaced
-    only when the cutoff moves, so every other request repeats the previous request's messages and adds to them."""
+WINDOW = {"ORA_PI_CONTEXT_WINDOW": "1048576", "ORA_PI_MAX_TOKENS": "16384"}   # agent_run_real.py's B200 profile
+# (in models.json too: Pi would otherwise cut max_tokens to what 100,000 tokens leave)
+OFFSET = 95000                                       # what the mock counts beyond the request's text
+BIG = 24000                                          # a result over the 8,192 bytes an aged result keeps in full
+
+
+def _tokens(req) -> int:
+    """The mock's prompt tokens: OFFSET, the request's text over 3 (its images' data left out) and 200 an image."""
+    text = json.dumps(req.get("messages"))
+    return OFFSET + len(re.sub(r'data:[^"]*', "", text)) // 3 + 200 * text.count('"image_url"')
+
+
+def _bash(command):
+    return {"tool": "bash", "args": {"command": command}}
+
+
+def _long_script(views, ep):
+    """One reply per exchange (exchange n: the n-th assistant message), with a report or operator message handed to
+    the driver while exchange 1 or 6 runs (it joins that exchange, after its result). Exchanges 7-12 hold one image and
+    small results only, 13 a large result again."""
+    def with_message(reply, text, source, image):
+        def call(req):
+            ep["e"].drv.deliver(text, source=source, images=[str(views / image)])
+            return reply
+        return call
+    big = lambda n: _bash(f"python3 -c \"print('big-{n} ' + 'x' * {BIG})\"")              # noqa: E731
+    return [
+        with_message(big(1), "[operator] look at this", "operator", "op.png"),                    # 1
+        _bash("python3 -c 'import no_such_module_2'"),                                              # 2: a traceback
+        {"tool": "read", "args": {"path": "views/a.png"}},                                          # 3
+        _bash(f"python3 -c \"raise ValueError('y' * {BIG // 2})\""),                                # 4: a long one
+        _bash("echo '[views] " + json.dumps(["views/b.png", "views/monitor-c.png"]) + "'"),         # 5: attached
+        with_message(big(6), "[action 1] done", "action", "d.png"),                                 # 6
+        _bash("echo small-7"),                                                                      # 7
+        _bash("python3 -c 'import no_such_module_8'"),                                              # 8
+        _bash("echo small-9"),                                                                      # 9
+        {"tool": "read", "args": {"path": "views/e.png"}},                                          # 10
+        _bash("echo small-11"),                                                                     # 11
+        _bash("echo small-12"),                                                                     # 12
+        big(13),                                                                                    # 13
+        *[_bash(f"echo small-{n}") for n in range(14, 20)],                                         # 14-19
+        {"text": "done"},                                                                           # 20
+    ]
+
+
+def _as_run(tmp_path, e, first) -> str:
+    """The episode as a recorded run's pi/ directory: the session, the first request, the proxy's log (from the
+    mock's requests: messages, images, bytes, the message prefix), meta.json's pi.context."""
+    run = tmp_path / "run"
+    (run / "pi").mkdir(parents=True)
+    shutil.copy(e.session_file(), run / "pi" / "session.jsonl")
+    (run / "pi" / "first-request.json").write_bytes(R.body_bytes(first))
+    with open(run / "pi" / "requests.jsonl", "w") as f:
+        previous = []
+        for req in e.llm.requests:
+            hashes = R.message_hashes(req)
+            same = next((n for n, (x, y) in enumerate(zip(previous, hashes)) if x != y),
+                        min(len(previous), len(hashes)))
+            previous = hashes
+            f.write(json.dumps({"path": "/v1/chat/completions", "req_bytes": len(R.body_bytes(req)),
+                                "messages": len(req["messages"]), "images": R.image_count(req),
+                                "same_messages": same}) + "\n")
+    (run / "meta.json").write_text(json.dumps({"pi": {"context": {
+        "setting": "vnext_keep", "context_window": int(WINDOW["ORA_PI_CONTEXT_WINDOW"]),
+        "max_tokens": int(WINDOW["ORA_PI_MAX_TOKENS"])}}}))
+    return str(run)
+
+
+def test_a_long_session_ages_older_exchanges(tmp_path):
+    """Pi on a mock that counts 95,000 tokens more than the request's text (as a long system prompt would), so that
+    the aging threshold (100,000) is crossed within a short session: exchanges age as ORA's Context vNext aged them."""
     views = tmp_path / "ws" / "views"
     views.mkdir(parents=True)
-    names = [f"monitor-{k}.png" if k in (2, 7) else f"v{k}.png" for k in range(12)]
-    for k, n in enumerate(names):
-        write_png(str(views / n), np.full((8, 8, 3), 20 * k, np.uint8))
-    e = episode([{"tool": "read", "args": {"path": f"views/{n}"}} for n in names] + [{"text": "ok"}],
-                env={"ORA_PI_PRUNE_AFTER": "5", "ORA_PI_KEEP_IMAGES": "4"})
-    e.wait_finished()
+    for k, name in enumerate(["op", "a", "b", "monitor-c", "d", "e"]):
+        write_png(str(views / f"{name}.png"), np.full((8, 8, 3), 30 * k, np.uint8))
+    ep = {}
+    e = ep["e"] = Episode(tmp_path, _long_script(views, ep), env=WINDOW, extra=["pi_views.js"], tokens=_tokens,
+                          window=(1048576, 16384))
+    try:
+        e.wait_finished(timeout=180)
+    finally:
+        e.close()
     reqs = [r["messages"] for r in e.llm.requests]
-    assert len(reqs) == 13
+    records = e.log("request")                            # (the driver's log is complete once it is closed)
+    events = e.log("context_event")
+    first = e.llm.requests[0]
+    assert len(reqs) == 20 and len(records) == 20
+    assert all(r["context"]["setting"] == "vnext_keep" and "error" not in r["context"] for r in records)
 
-    def images(msgs):
-        return sum(1 for m in msgs if isinstance(m.get("content"), list) for c in m["content"]
-                   if c.get("type") == "image_url")
-    # request k carries k images read; the cutoff moves at 5 and at 10 images
-    assert [images(r) for r in reqs] == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 5, 6, 7]
+    # At request 13 (12 exchanges: 6 leave the newest 6) exchanges 1-6 age; at 19 the next 6 (7-12) could age, but
+    # that would save one 8x8 image (< a tenth of the request): not made; at 20, with exchange 13's large result
+    # among them, 7-13 age.
+    assert [(v["request"], v["event"], v["aged"]) for v in events] == [
+        (13, "age", [1, 2, 3, 4, 5, 6]), (20, "age", [7, 8, 9, 10, 11, 12, 13])]
+    by_k = {r["seq"] - 1: r["context"] for r in records}
+    assert by_k[18]["aged_through"] == 6 and by_k[18]["event"] is None and by_k[18]["provider_tokens"] >= 100000
+    assert by_k[19]["aged_through"] == 13
+    for k in (12, 19):
+        assert by_k[k]["event"]["estimated_after"] < by_k[k]["event"]["estimated_before"]
+    stats = e.drv.stats["context"]
+    assert stats["requests"] == 20 and stats["errors"] == 0 and [v["request"] for v in stats["events"]] == [13, 20]
+
+    # The prefix: every request repeats the previous one's messages and adds to them, but at the two agings.
     breaks = [k for k in range(1, len(reqs)) if reqs[k][:len(reqs[k - 1])] != reqs[k - 1]]
-    assert breaks == [10], breaks                 # 5 images: newest 4 + monitor-2 kept, nothing replaced yet
-    last = json.dumps(reqs[-1])
-    for n in ("v0", "v1", "monitor-2", "v3", "v4"):
-        assert f"[image removed from the history: views/{n}.png]" in last, n
-    assert last.count("[image removed from the history") == 5
-    prunes = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "prune"' in l]
-    assert [(p["images"], p["removed"]) for p in prunes] == [(5, 0), (10, 5)]
-    assert len(e.drv.stats["prunes"]) == 2
+    assert breaks == [12, 19]
+
+    # The newest 6 exchanges of every request are the session's as Pi would send it with nothing aged.
+    system = next(m["content"] for m in first["messages"] if m["role"] == "system")
+    run = _as_run(tmp_path, e, first)
+    messages = R.agent_messages(run)
+    for k, i in enumerate(R.assistant_indices(messages)):
+        plain = R.convert_messages(R.convert_to_llm(messages[:i]), system)
+        sent = reqs[k]
+        if k >= 6:
+            a = [n for n, m in enumerate(plain) if m.get("role") == "assistant"][k - 6]
+            b = [n for n, m in enumerate(sent) if m.get("role") == "assistant"][k - 6]
+            assert sent[b:] == plain[a:], k
+        if k < 12:
+            assert sent == plain, k                       # nothing aged yet: the whole session
+
+    # What an aged exchange keeps (the last request): a result over 8,192 bytes its size only; a short one, a
+    # traceback included, as it was; images lines naming their files; the model's messages, the reports' text and
+    # the operator's message (image included) as they were.
+    last = reqs[-1]
+    texts = [m["content"] for m in last if m.get("role") == "tool"]
+    original = [m for m in messages if m.get("role") == "toolResult"]
+    sizes = [len("\n".join(c["text"] for c in m["content"] if c.get("type") == "text").encode()) for m in original]
+    for n in (1, 4, 6, 13):                               # exchanges with a large result
+        assert texts[n - 1] == json.dumps({"externalized": True, "result_bytes": sizes[n - 1]},
+                                          separators=(",", ":")), n
+    assert "ModuleNotFoundError" in texts[1] and "ModuleNotFoundError" in texts[7]
+    assert texts[2].endswith("[image removed from the history: views/a.png]")
+    assert texts[4].endswith("[image removed from the history: views/b.png]\n"
+                             "[image removed from the history: views/monitor-c.png]")
+    assert "[views attached: 2 images below, in the order listed]" in texts[4]
+    assert texts[9].endswith("[image removed from the history: views/e.png]")
+    users = [m for m in last if m.get("role") == "user"]
+    operator = next(m for m in users if any(c.get("text") == "[operator] look at this" for c in m["content"]
+                                            if isinstance(c, dict)))
+    assert [c["type"] for c in operator["content"]] == ["text", "image_url"]
+    report = next(m for m in users if any(c.get("text") == "[action 1] done" for c in m["content"]
+                                          if isinstance(c, dict)))
+    assert report["content"][1] == {"type": "text", "text": f"[image removed from the history: {views / 'd.png'}]"}
+    assert R.image_count({"messages": last}) == 1          # the operator's only
+    before_last = R.convert_messages(R.convert_to_llm(messages[:R.assistant_indices(messages)[-1]]), system)
+    assert [m for m in last if m.get("role") == "assistant"] == \
+        [m for m in before_last if m.get("role") == "assistant"]
+
+    # The decision replay rebuilds every request byte for byte from the session and the replies' usage
+    # (scripts/decision/dr_context.js running pi_context.js offline).
+    v = R.verify(run, rebuilt=True)
+    assert v["exact"] == v["requests"] == 20, [r for r in v["rows"] if not r["exact"]][:3]
+    for k, body, info in R.rebuild(run, dumped=False):
+        assert R.body_bytes(body) == R.body_bytes(e.llm.requests[k]), k
+        assert info["context"]["event"] == by_k[k]["event"]
 
 
 def test_write_outside_the_workspace_is_blocked(episode, tmp_path):
@@ -297,31 +429,3 @@ def test_attached_views_reach_the_next_request_as_read_sends_them(episode, tmp_p
     reqrecs = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "request"' in l]
     assert [r["images_kept"] for r in reqrecs] == [0, 2, 3]
     assert e.drv.stats["errors"] == []
-
-
-def test_attached_views_are_retained_and_replaced_in_batches(episode, tmp_path):
-    """Images attached to bash results count in pi_context.js's batches as any other image, by the files they came
-    from: a cutoff every 5 new images keeping the newest 2 and the newest monitor* image (here the oldest image)."""
-    ws = tmp_path / "ws"
-    (ws / "views").mkdir(parents=True)
-    calls = [["monitor-0", "v0a"], ["v1a", "v1b"], ["v2a", "v2b"], ["v3a", "v3b"]]
-    for k, names in enumerate(calls):
-        for n, name in enumerate(names):
-            write_png(str(ws / "views" / f"{name}.png"), np.full((8, 8, 3), 25 * k + 5 * n, np.uint8))
-    e = episode([{"tool": "bash", "args": {"command": "echo '[views] "
-                                           + json.dumps([f"views/{n}.png" for n in names]) + "'"}}
-                 for names in calls] + [{"text": "ok"}],
-                env={"ORA_PI_PRUNE_AFTER": "5", "ORA_PI_KEEP_IMAGES": "2"}, extra=["pi_views.js"])
-    e.wait_finished()
-    reqs = [r["messages"] for r in e.llm.requests]
-    assert len(reqs) == 5
-    # request k carries 2k images; at 6 (request 3) the cutoff moves: v2a, v2b and monitor-0 stay
-    assert [len(_image_urls(r)) for r in reqs] == [0, 2, 4, 3, 5]
-    breaks = [k for k in range(1, len(reqs)) if reqs[k][:len(reqs[k - 1])] != reqs[k - 1]]
-    assert breaks == [3], breaks
-    last = json.dumps(reqs[-1])
-    assert sorted(n for n in ("monitor-0", "v0a", "v1a", "v1b", "v2a", "v2b", "v3a", "v3b")
-                  if f"[image removed from the history: views/{n}.png]" in last) == ["v0a", "v1a", "v1b"]
-    prunes = [json.loads(l) for l in open(tmp_path / "driver.jsonl") if '"type": "prune"' in l]
-    assert [(p["images"], p["removed"], p["kept"]) for p in prunes] == [(6, 3, 3)]
-    assert e.drv.stats["views"]["images"] == 8 and e.drv.stats["views"]["calls"] == 4

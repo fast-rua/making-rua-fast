@@ -57,20 +57,22 @@ the Codex driver, pruning, the prompt's sections, the recordings, the profile):
 place, in the same one-layer sandbox, in RPC mode (`pi --mode rpc`), driven by scripts/agent/pi_driver.py (steering,
 as with Codex: the operator's inbox, program, operator and action messages, delivered at Pi's own boundaries; module
 docstring there). Pi has its own read, bash, edit and write tools, AGENTS.md as its context file, auto-compaction
-off, and the extensions PI_EXTENSIONS (scripts/agent/): pi_reports.js (the driver's messages), pi_context.js (after
---prune-images new images, all but the newest --prune-keep images and 1 monitor image become notes, as Codex's
-driver prunes; temperature), pi_guard.js (write and edit only under /workspace
-and /tmp), pi_timeout.js (a bash call without a timeout gets 600 s), pi_length.js (a reply cut off at max_tokens gets
-one more request); with --attach-views also pi_views.js (the images a bash command's `[views]` line names, at most
---attach-views-max, attached to that command's own result, so the model sees them without a `read` call each;
-AGENTS.md's line on `[views]` says so, PI_ATTACH_VIEWS_MD). Its commands run as Codex's do here, in the outer
+off, and the extensions PI_EXTENSIONS (scripts/agent/): pi_reports.js (the driver's messages), pi_context.js (our
+copy of ORA's Context vNext, context_vnext_keep: once the Provider counted a request at 100,000 input tokens and 6
+more exchanges have left the newest 6, older exchanges age: a result over 8,192 bytes keeps its status fields and its
+size, an image becomes a note naming its file; docs/SPEC.md 6.1; temperature), pi_guard.js (write and edit only under
+/workspace and /tmp), pi_timeout.js (a bash call without a timeout gets 600 s), pi_length.js (a reply cut off at
+max_tokens gets one more request); with --attach-views also pi_views.js (the images a bash command's `[views]` line
+names, at most --attach-views-max, attached to that command's own result, so the model sees them without a `read`
+call each; AGENTS.md's line on `[views]` says so, PI_ATTACH_VIEWS_MD). Its commands run as Codex's do here, in the outer
 sandbox. The model is reached only through agent_run.py's ModelProxy: the sandbox's 127.0.0.1:3128 is bridged
 (sandbox_init.py) to a unix socket served here, which forwards POST /v1/chat/completions and GET /v1/models to
 --endpoint with the key (--key-file, --key-name), which never enters the sandbox: Pi's models.json holds the episode's
 token. AGENTS.md differs from Codex's only where it names Codex or its tools (PI_AGENTS_MD) and in the bash time
 limit's line. RUN/pi/ holds the Pi side: home/ (Pi's agent directory and its session), session.jsonl (a copy),
 rpc.jsonl (the RPC stream both ways), driver.jsonl (each message's hand-over, each request's record and, with
---attach-views, each bash call's attached images), requests.jsonl (the model proxy's), first-request.json, stderr.log, and with --dump-requests request-bodies/
+--attach-views, each bash call's attached images; a context_event line for each aging), requests.jsonl (the model
+proxy's), first-request.json, stderr.log, and with --dump-requests request-bodies/
 (every request's body as sent; scripts/decision_replay.py reads them).
 meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
 prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
@@ -169,10 +171,9 @@ PI_PROFILES = {
 PI_PROFILE = PI_PROFILES["b200_dsk1017_low_16k"]          # --pi-profile replaces it before anything reads it
 PI_ENDPOINT, PI_KEY_FILE, PI_KEY_NAME = PI_PROFILE["endpoint"], PI_PROFILE["key_file"], PI_PROFILE["key_name"]
 PI_EXTENSIONS = ["pi_reports.js", "pi_context.js", "pi_guard.js", "pi_timeout.js", "pi_length.js"]
-PI_KEEP_MONITOR_IMAGES = 1                               # with --prune-keep's newest images (pi_context.js)
 # AGENTS.md for Pi: Codex's, changed only where it names Codex or its tools (the exec cell and view_image, the image
 # detail, the moves to a fresh thread, yield_time_ms): Pi's bash returns when its command ends, a [views] path is
-# opened with read, and after many images the older ones become notes (pi_context.js, in batches as Codex's driver)
+# opened with read, and after many images the older ones become notes (pi_context.js, as older exchanges age)
 PI_AGENTS_MD = [
     ("A smaller image costs less (`viz.show_cameras(name, r, width=640)`). Attach images\n"
      "  at the default detail: this Codex drops an image sent with detail \"low\" (the model gets a note instead). The\n"
@@ -773,13 +774,14 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
-                 pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, vision: bool = False) -> list:
+                 pi: bool = False, attach_views: int = 0, vision: bool = False) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
     command shell and its extensions: Pi's own bash runs commands here, as Codex does in one layer, and the
-    extensions are PI_EXTENSIONS, with their settings in the environment (prune: --prune-images and --prune-keep,
-    for pi_context.js; attach_views: --attach-views-max, for pi_views.js, when --attach-views put it in the list)."""
+    extensions are PI_EXTENSIONS, with their settings in the environment (the profile's context window and output
+    limit, for pi_context.js; attach_views: --attach-views-max, for pi_views.js, when --attach-views put it in the
+    list)."""
     if pi:
         saved = ar.PI_MODULES
         ar.PI_MODULES = PI_MODULES
@@ -801,8 +803,8 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
             binds += [x for n in ("standin_pi.sh", "standin_vision.py")
                       for x in ("--ro-bind", os.path.join(ar.HERE, n), f"{ar.HARNESS}/{n}")]
         env = {"ORA_PI_TEMPERATURE": "" if PI_PROFILE["temperature"] is None else str(PI_PROFILE["temperature"]),
-               "ORA_PI_PRUNE_AFTER": str(prune[0]),
-               "ORA_PI_KEEP_IMAGES": str(prune[1]), "ORA_PI_KEEP_MONITOR_IMAGES": str(PI_KEEP_MONITOR_IMAGES),
+               "ORA_PI_CONTEXT_WINDOW": str(PI_PROFILE["context_window"]),
+               "ORA_PI_MAX_TOKENS": str(PI_PROFILE["max_tokens"]),
                "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
         if "pi_views.js" in PI_EXTENSIONS:
             env["ORA_PI_ATTACH_VIEWS_MAX"] = str(attach_views)
@@ -1644,10 +1646,10 @@ def main():
                          "reasons, for the monitor's thinking text)")
     ap.add_argument("--prune-images", type=int, default=20, metavar="N",
                     help="after N new images, at a quiet moment, carry on in a new thread without the older images "
-                         "(scripts/agent/codex_driver.py; --agent pi: the older images become notes in every later "
-                         "request, scripts/agent/pi_context.js; 0: never)")
+                         "(scripts/agent/codex_driver.py; 0: never). Not Pi's: its images age with their exchange "
+                         "(scripts/agent/pi_context.js)")
     ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
-                    "always, the newest monitor* image)")
+                    "always, the newest monitor* image; Codex's)")
     ap.add_argument("--attach-views", action="store_true",
                     help="--agent pi: the images a bash command's [views] line names come back with that command's "
                          "result (scripts/agent/pi_views.js), instead of a read call each; AGENTS.md says so")
@@ -1852,8 +1854,13 @@ def main():
                        "prompt": a.prompt, "settings": pi_settings(a.pi_retries), "models": pi_models("<token>"),
                        "steering": {"inbox": "steer/inbox.jsonl", "linger_s": a.linger_s,
                                     "driver": "scripts/agent/pi_driver.py"} if steer else None,
-                       "images": {"prune_after": a.prune_images, "keep": a.prune_keep,
-                                  "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"},
+                       "images": {"how": "pi_context.js: each stays until its exchange ages, then a note naming "
+                                         "its file"},
+                       "context": {"setting": "vnext_keep", "extension": "scripts/agent/pi_context.js",
+                                   "ora": "Context vNext, scheme context_vnext_keep, ORA ad39f728e (our copy; "
+                                          "tests/data/context_keep/)",
+                                   "context_window": PI_PROFILE["context_window"],
+                                   "max_tokens": PI_PROFILE["max_tokens"]},
                        "attach_views": {"on": bool(attach_views), "max": attach_views or None,
                                         "how": "pi_views.js: tool_result, images appended" if attach_views else None},
                        "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False,
@@ -1938,7 +1945,7 @@ def main():
         argv = sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm,
                             a.agent in ("standin", "pi-standin", "vision-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
-                            prune=(a.prune_images, a.prune_keep), attach_views=attach_views, vision=a.vision)
+                            attach_views=attach_views, vision=a.vision)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -2113,6 +2120,7 @@ def main():
                             "program_events": stats["program_events"],
                             "action_pushes": action_events.log if action_events is not None else None,
                             "pi_views": stats["views"] if attach_views else None,
+                            "pi_context": stats.get("context") if pi else None,
                             "deliveries": delivery_summary(stats["operator_messages"] + stats["program_events"],
                                                            action_events.log if action_events is not None else [])}
                            if driver is not None else {}))
