@@ -120,7 +120,8 @@ didn't ask for: `Aborted` (a motion that could not go on; the arm holds), `Fault
   without solving (~0.1 ms, was ~110 ms in simulation); a seed whose error has stayed within 0.1% for 25 iterations,
   more than 1 cm away, is given up (unreachable targets within that bound ~115 -> ~75 ms median). One target's solve
   starts no new seed after 0.5 s; one `reachable` request starts no new target after 3 s and answers the rest
-  `why: "not tried: ..."`, `tried: False`.
+  `why: "not tried: ..."`, `tried: False`. A target IK misses by more than 1 cm is
+  not polished.
 - **Compliance is an admittance outer loop in the fast tick:** on the requested Cartesian axes, the reference yields to
   the estimated external force like a spring of stiffness K, `x_off = clip(F_ext / K)`.
   - **Force targets are implicit:** the reference is pushed into the surface by `F_target * (c_servo + 1/K)`, where

@@ -12,7 +12,9 @@ from robotd.core.controller import Controller
 from robotd.robots.yam_station.description import description
 import tasks
 
-DOWN = np.diag([1.0, -1.0, -1.0])
+DOWN = np.diag([1.0, -1.0, -1.0])      # jaws down, turned half a turn from the manual's rpy=[pi, 0, pi]: the wrist
+                                       # cannot always make it
+JAWS_DOWN = np.diag([-1.0, 1.0, -1.0])  # rpy=[pi, 0, pi]
 
 
 def _ctl():
@@ -24,9 +26,9 @@ def _limits(kin, arm="left"):
     return np.array([kin.limits[j][0] for j in js]), np.array([kin.limits[j][1] for j in js])
 
 
-def _pose(x, y, z):
+def _pose(x, y, z, R=DOWN):
     T = np.eye(4)
-    T[:3, :3], T[:3, 3] = DOWN, [x, y, z]
+    T[:3, :3], T[:3, 3] = R, [x, y, z]
     return T
 
 
@@ -112,3 +114,12 @@ def test_ik_answers_a_target_beyond_reach_without_solving(free):
     q0 = c._arm(c.q_ref, "left")
     q, ok, err = c._ik_free("left", _pose(0.0, 0.3, 1.5), q0, None, free)
     assert not ok and err > 0.4 and np.allclose(q, q0)
+
+
+def test_a_far_miss_is_not_polished(monkeypatch):
+    c = _ctl()
+    polished = []
+    monkeypatch.setattr(c.kin_plan, "ik_polish", lambda *a, **k: polished.append(1) or (a[2], False, 1.0))
+    T = _pose(0.7, 0.3, 0.4)                              # within the reach bound, missed by ~28 cm
+    assert not c.reachable("left", [T.tolist()])[0]["ok"]
+    assert polished == []

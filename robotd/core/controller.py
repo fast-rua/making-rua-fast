@@ -77,6 +77,8 @@ IK_MEMORY_BETTER_S = 0.5         # ... and takes one over a solve that reached w
 IK_SAME_M, IK_SAME_RAD = 1e-5, 1e-4   # after=: a target this close to a remembered one is that solution
 IK_TARGET_BUDGET_S = 0.5         # one target's IK (seeds, remembered seeds, polish): no new seed starts after this
 REACHABLE_BUDGET_S = 3.0         # one reachable request: targets not started by then are answered "not tried"
+POLISH_MAX_M = 0.01              # a target IK misses by more than this is not polished (in 1,800 sampled targets the
+                                 # polish reached only from misses under 4 mm)
 DRY_RUN_STEP_M, DRY_RUN_STEP_RAD = 0.01, 0.05   # a dry run checks a Cartesian path every 1 cm / 3 deg
 START_TOL_RAD = 0.01             # a joint path's first point this close to the current joints is its start
 AUTO_RAMP = 1.875                # a path given without times: its first and last legs, from and to rest, take this
@@ -797,8 +799,8 @@ class Controller:
         solutions for targets near T (same tcp and free) are seeds too. The solve from q0 stands when it reaches,
         unless one of those reaches and is IK_MEMORY_BETTER_S quicker to go to (the solve from q0 found another branch
         from a random restart: the remembered one is the solution reachable() or the ghost showed). When neither
-        reaches, a polish from the closest miss. A solution that reaches is remembered unless remember is False (a
-        path's points: they would push out the goals checked) (kin_plan, under plan_lock).
+        reaches, a polish from the closest miss (within POLISH_MAX_M). A solution that reaches is remembered unless
+        remember is False (a path's points: they would push out the goals checked) (kin_plan, under plan_lock).
         Whichever is chosen, the caller's fence, gripper_floor and separation checks apply to it as to any."""
         miss = self.kin_plan.reach_miss(arm, T, tcp)
         if miss > 0.0:                                   # beyond the arm's longest stretch: no solve can reach it
@@ -825,7 +827,7 @@ class Controller:
                 best = c
         elif not best[1]:
             best = min([best] + cands, key=lambda c: c[2])
-        if not best[1]:
+        if not best[1] and best[2] <= POLISH_MAX_M:
             best = self._ik_polish(arm, T, best, tcp, free)
         if best[1] and remember:                         # the newest solution for a target replaces older ones
             T = np.asarray(T, float)
