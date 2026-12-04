@@ -115,6 +115,12 @@ didn't ask for: `Aborted` (a motion that could not go on; the arm holds), `Fault
 - **IK** for commands and `ik` queries runs on a second copy of the kinematics (its own MjData, its own lock): a
   real-time driver solves it outside the control lock. It is Python, so it still takes the GIL from the control
   thread while it runs.
+- **IK on a target out of reach** is cut short, never changing a solution IK finds: a target farther from joint 2's
+  circle about joint 1 than the chain's length (joint anchor to joint anchor, plus the tool offset) is refused
+  without solving (~0.1 ms, was ~110 ms in simulation); a seed whose error has stayed within 0.1% for 25 iterations,
+  more than 1 cm away, is given up (unreachable targets within that bound ~115 -> ~75 ms median). One target's solve
+  starts no new seed after 0.5 s; one `reachable` request starts no new target after 3 s and answers the rest
+  `why: "not tried: ..."`, `tried: False`.
 - **Compliance is an admittance outer loop in the fast tick:** on the requested Cartesian axes, the reference yields to
   the estimated external force like a spring of stiffness K, `x_off = clip(F_ext / K)`.
   - **Force targets are implicit:** the reference is pushed into the surface by `F_target * (c_servo + 1/K)`, where

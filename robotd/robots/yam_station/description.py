@@ -46,6 +46,10 @@ def description(speed_scale: float = 1.0) -> dict:
         # the settled-error correction (controller._settle_bias): rate 1/s, cap per joint (rad), held above speed rad/s.
         # A trim: with the cell's measured gravity factors (YAM_GRAVITY_FACTORS) what is left is friction, +-0.4-0.8 deg
         "settle_bias": {"rate": 3.0, "max_rad": 0.0262, "speed": 0.1},
+        # a move that arrives with the measured TCP farther than short_tolerance_m from its end ends "short", one that
+        # is more than blocked_along_m short along the way it moved "blocked" (instead of "reached"). Loose while the
+        # real arm sags 10-30 mm at high poses; tightened once its gravity feed-forward is calibrated
+        "short_tolerance_m": 0.030, "blocked_along_m": 0.015,
         "ready_q": {a: list(map(float, S.READY_Q[a])) for a in S.ARMS},
         "quaternions": "the API uses 4x4 matrices; robot.wxyz(T) / robot.xyzw(T) give quaternions in either order",
     }

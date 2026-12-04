@@ -5,7 +5,9 @@ world frame; a `tcp` argument (4x4, in the arm's TCP-site frame) moves the contr
 """
 from __future__ import annotations
 
+import collections
 import math
+import time
 
 import mujoco
 import numpy as np
@@ -68,6 +70,19 @@ def pose_err(T_target: np.ndarray, T_now: np.ndarray) -> np.ndarray:
 
 
 FREE = (None, "yaw", "yaw180", "rotation")
+REACH_SLACK_M = 0.001       # reach_miss: a target this far beyond the arm's longest stretch is still left to IK
+PINNED_ITERS, PINNED_SPREAD = 25, 1e-3   # ik, ik_polish: a seed whose weighted error has stayed within this
+                                         #   fraction of itself for PINNED_ITERS iterations is given up (it sits
+                                         #   against joint limits or out of reach; a seed that reaches can wander,
+                                         #   rising for 150 iterations, but does not sit still) ...
+STALL_NEAR_M, STALL_NEAR_RAD = 0.01, 0.05   # ... unless it is this close (it may be creeping in near a joint limit)
+
+
+def _pinned(recent, ep, er) -> bool:
+    """A seed's weighted errors over its last PINNED_ITERS iterations (a deque of that length) have stayed within
+    PINNED_SPREAD of the latest, and it is not within STALL_NEAR of the target."""
+    return (len(recent) == PINNED_ITERS and (ep > STALL_NEAR_M or er > STALL_NEAR_RAD)
+            and max(recent) - min(recent) < PINNED_SPREAD * recent[-1])
 
 
 def _free_rows(free):
@@ -94,6 +109,8 @@ class Kinematics:
         self.site_id = {a: model.site(s).id for a, s in tcp_sites.items()}
         self.arm_qadr = {a: np.array([self.qadr[n] for n in js]) for a, js in arm_joints.items()}
         self.arm_cols = {a: [self.dadr[n] for n in js] for a, js in arm_joints.items()}
+        self.deadline = None                        # ik / ik_polish: a time.perf_counter() after which no new seed
+                                                    # starts (the caller's budget; None: none)
 
     # ------------------------------------------------------------------ state loading
     def set_q(self, q: dict) -> None:
@@ -149,6 +166,30 @@ class Kinematics:
         cols = self.arm_cols[arm]
         return T, np.vstack([jp[:, cols], jr[:, cols]])
 
+    def reach_miss(self, arm: str, T_target: np.ndarray, tcp: np.ndarray | None = None) -> float:
+        """How far (m) the controlled point of T_target lies beyond anything the arm can reach, 0.0 when it may be
+        within reach: the distance from the circle joint 2's axis point sweeps about joint 1's axis, minus the chain's
+        length from there to the TCP site (the distances between consecutive joint anchors, fixed whatever the joints)
+        plus the tcp offset. A bound that holds at any joint values and limits, so a positive answer is a sure miss;
+        a few microseconds, against IK's ~100 ms on a target it cannot reach."""
+        js = self.arm_joints[arm]
+        mujoco.mj_kinematics(self.m, self.d)
+        ids = [self.m.joint(n).id for n in js]
+        anchors = [self.d.xanchor[i].copy() for i in ids] + [self.d.site_xpos[self.site_id[arm]].copy()]
+        length = sum(float(np.linalg.norm(anchors[k + 1] - anchors[k])) for k in range(1, len(anchors) - 1))
+        if tcp is not None:
+            length += float(np.linalg.norm(np.asarray(tcp, float)[:3, 3]))
+        a = self.d.xaxis[ids[0]] / np.linalg.norm(self.d.xaxis[ids[0]])
+        c1 = anchors[0]
+        rel2 = anchors[1] - c1
+        h2 = float(rel2 @ a)
+        r = float(np.linalg.norm(rel2 - h2 * a))                 # the circle: radius r about the axis, at height h2
+        p = np.asarray(T_target, float)[:3, 3] - c1
+        h = float(p @ a)
+        rho = float(np.linalg.norm(p - h * a))
+        d = math.hypot(rho - r, h - h2)
+        return max(0.0, d - length - REACH_SLACK_M)
+
     def ik(self, arm: str, T_target: np.ndarray, q0: np.ndarray, tcp=None, iters: int = 300,
            tol_pos: float = 2e-4, tol_rot: float = 2e-3, weights=(1.0, 0.6),
            restarts: int = 6, free: str | None = None) -> tuple[np.ndarray, bool, float]:
@@ -166,18 +207,26 @@ class Kinematics:
         seeds = [np.asarray(q0, float), np.clip(np.asarray(q0, float) * 0.5 + 0.5 * (lo + hi) / 2, lo, hi)]
         seeds += [rng.uniform(lo + 0.1 * (hi - lo), hi - 0.1 * (hi - lo)) for _ in range(restarts)]
         W = np.diag([weights[0]] * 3 + [weights[1]] * 3)[rows][:, rows]
-        for seed in seeds:
+        for k, seed in enumerate(seeds):
+            if k and self.deadline is not None and time.perf_counter() > self.deadline:
+                break
             q = np.clip(seed.copy(), lo, hi)
             lam = 0.05
+            reg = lam ** 2 * np.eye(len(rows))
+            recent = collections.deque(maxlen=PINNED_ITERS)
             for _ in range(iters):
-                T = self.fk(arm, q, tcp)
+                T, J = self.fk_jac(arm, q, tcp)             # one kinematics pass: fk's and jac's very values
                 e = (M @ pose_err(T_target, T))[rows]
                 ep, er = np.linalg.norm(e[:3]), np.linalg.norm(e[3:])
                 if ep < tol_pos and er < tol_rot:
                     return q, True, ep
-                J = (M @ self.jac(arm, q, tcp))[rows]
-                Jw, ew = W @ J, W @ e
-                dq = Jw.T @ np.linalg.solve(Jw @ Jw.T + lam ** 2 * np.eye(len(rows)), ew)
+                ew = W @ e
+                recent.append(float(np.linalg.norm(ew)))
+                if _pinned(recent, ep, er):
+                    break                                   # this seed will not reach
+                J = (M @ J)[rows]
+                Jw = W @ J
+                dq = Jw.T @ np.linalg.solve(Jw @ Jw.T + reg, ew)
                 n = np.linalg.norm(dq)
                 if n > 0.3:
                     dq *= 0.3 / n
@@ -203,9 +252,15 @@ class Kinematics:
         q = np.clip(np.asarray(q0, float), lo, hi)
         e = (M @ pose_err(T_target, self.fk(arm, q, tcp)))[rows]
         cost, lam = float(np.linalg.norm(W @ e)), 0.05
+        recent = collections.deque(maxlen=PINNED_ITERS)
         for _ in range(iters):
             if np.linalg.norm(e[:3]) < tol_pos and np.linalg.norm(e[3:]) < tol_rot:
                 return q, True, float(np.linalg.norm(e[:3]))
+            recent.append(cost)
+            if _pinned(recent, np.linalg.norm(e[:3]), np.linalg.norm(e[3:])):
+                break                                       # as ik's seeds
+            if self.deadline is not None and time.perf_counter() > self.deadline:
+                break
             Jw = W @ (M @ self.jac(arm, q, tcp))[rows]
             dq = Jw.T @ np.linalg.solve(Jw @ Jw.T + lam ** 2 * np.eye(len(rows)), W @ e)
             n = np.linalg.norm(dq)

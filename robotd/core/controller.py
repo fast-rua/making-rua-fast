@@ -59,6 +59,10 @@ GRIP_OVERLOAD_S = 0.3            #   blocked: it is relaxed (no stiffness) until
 DEFAULT_MAX_TRAVEL = 0.30        # move_at without max_travel stops here
 SETTLE_POS_M = 0.004             # a move is done when the TCP is this close to its reference ...
 SETTLE_SPEED = 0.05              # ... and no arm joint moves faster than this (rad/s), or 0.5 s after the reference
+SHORT_TOLERANCE_M = 0.030        # defaults of desc["short_tolerance_m"] and desc["blocked_along_m"]: a move that
+BLOCKED_ALONG_M = 0.015          # arrives with the measured TCP farther than these from its end (in all, or short of
+                                 # it along the way it moved) ends "short" / "blocked", not "reached" (_end_reason)
+END_DIRECTION_M = 0.005          # a move shorter than this has no direction to fall short along
 ACC_FILTER = 0.2                 # low-pass gain of the measured joint acceleration (per 4 ms tick)
 FF_FILTER = 0.3                  # low-pass gain of the reference acceleration for the inertia feed-forward
 FF_MAX_ACC = 40.0                # rad/s^2: bound of that acceleration (a stop is a step in the reference velocity)
@@ -71,6 +75,8 @@ IK_MEMORY_POS_M, IK_MEMORY_ROT_RAD = 0.01, 0.1   # ... a later target this close
 IK_MEMORY_SEEDS = 3              #   at most this many of their joints as seeds (nearest first) ...
 IK_MEMORY_BETTER_S = 0.5         # ... and takes one over a solve that reached when it is this much quicker to go to
 IK_SAME_M, IK_SAME_RAD = 1e-5, 1e-4   # after=: a target this close to a remembered one is that solution
+IK_TARGET_BUDGET_S = 0.5         # one target's IK (seeds, remembered seeds, polish): no new seed starts after this
+REACHABLE_BUDGET_S = 3.0         # one reachable request: targets not started by then are answered "not tried"
 DRY_RUN_STEP_M, DRY_RUN_STEP_RAD = 0.01, 0.05   # a dry run checks a Cartesian path every 1 cm / 3 deg
 START_TOL_RAD = 0.01             # a joint path's first point this close to the current joints is its start
 AUTO_RAMP = 1.875                # a path given without times: its first and last legs, from and to rest, take this
@@ -226,6 +232,7 @@ class Command:
         self.cart = {}                  # arm -> pose generator (Cartesian reference)
         self.tcp = {}                   # arm -> 4x4 controlled point in the TCP-site frame
         self.T0 = {}
+        self.end = {}                   # arm -> the controlled point's commanded end pose (a move or a path)
         self.until, self.on, self.on_fired = {}, {}, set()
         self.next = None                # the command started by then=
         self.spawned = []               # the commands its on= started (they go with it when its client leaves)
@@ -303,6 +310,8 @@ class Controller:
         # on nothing ends at (the backend's, unless the description says)
         desc.setdefault("arm_force_trusted", bool(getattr(backend, "arm_force_trusted", False)))
         desc.setdefault("gripper_empty_width_m", float(getattr(backend, "gripper_empty_width_m", 0.0)))
+        desc.setdefault("short_tolerance_m", SHORT_TOLERANCE_M)
+        desc.setdefault("blocked_along_m", BLOCKED_ALONG_M)
         # the settled-error correction (_settle_bias): None is off (and in monitor mode, the motors off)
         sb = desc.get("settle_bias")
         self.settle = (None if not sb or not float(sb.get("rate", 0.0)) or getattr(backend, "passive", False)
@@ -658,12 +667,23 @@ class Controller:
         gripper_floor, IK, the arms' separation with the other arm where it is commanded now and where its running
         move ends, a line's unreachable stretch); ok only when why is None. after= (see _start_from): check as from
         where the queue will have put the arms instead: IK seeded there, and an arm it names checked for separation
-        there (only there)."""
+        there (only there). Targets not started within REACHABLE_BUDGET_S are answered ok False, tried False, why
+        "not tried: ...", error_m None (q, T: the arm's start)."""
         if after:
             with self.plan_lock:
                 q_start = self._start_from(after)
-        out = []
-        for T in targets:
+        out, end = [], time.perf_counter() + REACHABLE_BUDGET_S
+        for k, T in enumerate(targets):
+            if k and time.perf_counter() > end:             # the request's budget: the rest are not tried
+                with self.plan_lock:
+                    q = self._arm(self.q_ref if not after else q_start, ee)
+                    r = self._solution(ee, q, False, float("nan"), None if tcp is None else _T(tcp))
+                r["error_m"] = None
+                r["why"] = (f"not tried: this request's IK budget ({REACHABLE_BUDGET_S:g} s) ran out after {k} of "
+                            f"{len(targets)} targets; ask again for the rest")
+                r["tried"] = False
+                out.extend(dict(r) for _ in targets[k:])
+                break
             spec = {"op": "move_to", "ee": ee, "target": T, "tcp": tcp, "free": free, "line": bool(line)}
             cmd = Command(spec, *self._groups_of(spec))
             if after:
@@ -780,6 +800,22 @@ class Controller:
         reaches, a polish from the closest miss. A solution that reaches is remembered unless remember is False (a
         path's points: they would push out the goals checked) (kin_plan, under plan_lock).
         Whichever is chosen, the caller's fence, gripper_floor and separation checks apply to it as to any."""
+        miss = self.kin_plan.reach_miss(arm, T, tcp)
+        if miss > 0.0:                                   # beyond the arm's longest stretch: no solve can reach it
+            names = self.kin_plan.arm_joints[arm]
+            lo = np.array([self.kin_plan.limits[n][0] for n in names])
+            hi = np.array([self.kin_plan.limits[n][1] for n in names])
+            return np.clip(np.asarray(q0, float), lo, hi), False, miss
+        kin, own = self.kin_plan, self.kin_plan.deadline is None
+        if own:
+            kin.deadline = time.perf_counter() + IK_TARGET_BUDGET_S
+        try:
+            return self._ik_free_solve(arm, T, q0, tcp, free, remember)
+        finally:
+            if own:
+                kin.deadline = None
+
+    def _ik_free_solve(self, arm, T, q0, tcp, free, remember):
         best = self._ik_solve(arm, T, q0, tcp, free)
         cands = [c for q in self._remembered(arm, T, tcp, free) for c in self._ik_seeded(arm, T, q, tcp, free)]
         ok = [c for c in cands if c[1]]
@@ -1281,6 +1317,11 @@ class Controller:
             cmd.ik_goal = {}
             for a, T in targets.items():
                 q0 = self._arm(self.q_ref if cmd.q_start is None else cmd.q_start, a)
+                miss = self.kin_plan.reach_miss(a, T, cmd.tcp[a])
+                if miss > 0.0:
+                    cmd.ik_miss = self._ik_free(a, T, q0, cmd.tcp[a], free)
+                    raise InvalidCommand(f"{a}: target unreachable (beyond the arm's reach by at least "
+                                         f"{miss * 1000:.1f} mm)")
                 q, ok, err = self._ik_free(a, T, q0, cmd.tcp[a], free)
                 if not ok:
                     cmd.ik_miss = (q, ok, err)
@@ -1503,6 +1544,7 @@ class Controller:
             vmax = np.minimum(vmax, self.vcap[idx])
             cmd.ref = (js, refs.JointGoal(self.q_ref[idx], self.dq_ref[idx], goal, vmax, vmax * 4, vmax * 40, DT,
                                           s.get("duration"), self.ddq_now[idx]))
+            cmd.end = self._joint_end(cmd, idx, goal)
         elif op == "move_to" and not s.get("line"):
             js = [n for a in cmd.arms for n in self.groups[a]]
             goal = np.concatenate([cmd.ik_goal[a] for a in cmd.arms])
@@ -1514,6 +1556,7 @@ class Controller:
                 dur = dist / float(s["speed"])
             cmd.ref = (js, refs.JointGoal(self.q_ref[idx], self.dq_ref[idx], goal, vmax, vmax * 4, vmax * 40, DT, dur,
                                           self.ddq_now[idx]))
+            cmd.end = {a: np.asarray(cmd.pose_goal[a], float) for a in cmd.arms}
         elif op == "move_to":                                         # straight line
             speed = float(s.get("speed") or self.desc["linear_speed"])
             for a in cmd.arms:
@@ -1523,6 +1566,7 @@ class Controller:
                 v0, a0 = self._cart_rates(a, cmd.tcp[a])
                 cmd.cart[a] = refs.PoseBlend(refs.PoseLine(self._start_pose(cmd, a), cmd.pose_goal[a], dur), v0, a0,
                                              min(BLEND_S, dur))
+            cmd.end = {a: np.asarray(cmd.pose_goal[a], float) for a in cmd.arms}
         elif op == "follow":
             pts = s["points"]
             times = s.get("times")
@@ -1539,6 +1583,7 @@ class Controller:
                 times, P, V = _on_clock(times, self._late(cmd), P, s.get("velocities"))
                 path = refs.JointSpline(self.q_ref[idx], P, times, V, self.dq_ref[idx])
                 cmd.ref = (js, refs.JointBlend(path, self.dq_ref[idx], self.ddq_now[idx], min(BLEND_S, times[-1])))
+                cmd.end = self._joint_end(cmd, idx, P[-1])
             else:
                 frame = s.get("frame", "world")
                 vels = s.get("velocities")
@@ -1577,6 +1622,7 @@ class Controller:
                     v0, a0 = self._cart_rates(a, cmd.tcp[a])
                     path = refs.PosePath(self._start_pose(cmd, a), Ps, tt, V, v0[:3])
                     cmd.cart[a] = refs.PoseBlend(path, v0, a0, min(BLEND_S, tt[-1]))
+                    cmd.end[a] = np.asarray(Ps[-1], float)
         elif op == "move_at":
             vel = s["velocity"]
             accel = float(s.get("accel") or 0.5)
@@ -2190,16 +2236,55 @@ class Controller:
                           and np.abs(self._arm(self.m.dq, a)).max() < SETTLE_SPEED for a in cmd.arms) \
                 if cmd.arms else True
             if settled or self.t - cmd.t0 > getattr(cmd, "_t_done", self.t - cmd.t0) + 0.5:
-                self._done(cmd, reason)
+                self._done(cmd, self._end_reason(cmd) if reason == "reached" else reason)
             elif not hasattr(cmd, "_t_done"):
                 cmd._t_done = self.t - cmd.t0
         if cmd.kind == "hold":
             self._done(cmd, "held")
 
+    def _joint_end(self, cmd: Command, idx, goal) -> dict:
+        """The controlled point's end pose per arm of a joint move or path ending at joint values goal (on idx)."""
+        q = self.q_ref.copy()
+        q[idx] = goal
+        return {a: self.kin.fk(a, self._arm(q, a), cmd.tcp.get(a)) for a in cmd.arms}
+
+    def _end_error(self, cmd: Command) -> dict:
+        """Per arm, where the measured controlled point is against the commanded end (cmd.end): m, its distance;
+        dx, dy, dz, measured minus commanded (m, world); short_along_m, how far it is short of the end along the
+        straight way from where the move started (None for a move under END_DIRECTION_M); clipped, whether the
+        arm's command was held back at the last tick (the joint clip, or a joint at its effort limit)."""
+        out = {}
+        for a, E in cmd.end.items():
+            tcp = cmd.tcp.get(a)
+            p = (self.T[a] @ tcp if tcp is not None else self.T[a])[:3, 3]
+            d = p - E[:3, 3]
+            way = E[:3, 3] - cmd.P0[a][:3, 3] if a in getattr(cmd, "P0", {}) else np.zeros(3)
+            n = float(np.linalg.norm(way))
+            out[a] = {"m": round(float(np.linalg.norm(d)), 5), "dx": round(float(d[0]), 5),
+                      "dy": round(float(d[1]), 5), "dz": round(float(d[2]), 5),
+                      "short_along_m": round(float(-d @ way / n), 5) if n > END_DIRECTION_M else None,
+                      "clipped": a in self.bias_off}
+        return out
+
+    def _end_reason(self, cmd: Command) -> str:
+        """A move that arrived: 'reached', unless the measured controlled point ended short of it (not under
+        compliance, which ends off its target on purpose): 'blocked' when it is more than desc["blocked_along_m"]
+        short along the way it moved, or its command was held back (clipped) and it is more than
+        desc["short_tolerance_m"] off; 'short' when it is that far off otherwise."""
+        if not cmd.end or cmd.compliance:
+            return "reached"
+        err = self._end_error(cmd).values()
+        tol, along = float(self.desc["short_tolerance_m"]), float(self.desc["blocked_along_m"])
+        if any((e["short_along_m"] or 0.0) > along or (e["clipped"] and e["m"] > tol) for e in err):
+            return "blocked"
+        if any(e["m"] > tol for e in err):
+            return "short"
+        return "reached"
+
     def _done(self, cmd: Command, reason: str):
         """A command that ended as asked (arrived, travelled max_travel, ...) starts its then= command(s), as one whose
-        condition fired does: then= is what comes next. A dict of them picks by the reason ('reached', 'stalled',
-        'max_travel', or a condition's name); 'hold' and back_off are reactions to a condition and stay with until=."""
+        condition fired does: then= is what comes next. A dict of them picks by the reason ('reached', 'short',
+        'blocked', 'stalled', 'max_travel', or a condition's name); 'hold' and back_off are reactions to a condition and stay with until=."""
         self._finish(cmd, "done", reason)
         then = cmd.spec.get("then", "hold")
         if isinstance(then, dict) and "op" not in then:
@@ -2243,6 +2328,8 @@ class Controller:
         cmd.status = status
         cmd.result = {"id": cmd.id, "op": cmd.kind, "status": status, "reason": reason, "t": self.t,
                       "duration": self.t - (cmd.t0 if cmd.t0 is not None else self.t), "at": self.snapshot(cmd)}
+        if cmd.end and status != "replaced" and cmd.t0 is not None:
+            cmd.result["end_error"] = self._end_error(cmd)
         if cmd.kind == "gripper":
             cmd.result["width"] = self.gripper_state[cmd.spec["name"]]["width"]
             cmd.result["empty"] = bool(self.gripper_state[cmd.spec["name"]]["empty"])
