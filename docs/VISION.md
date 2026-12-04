@@ -40,8 +40,8 @@ r.gripper("left", 0.0, force=20)
   (the model did not answer), `service_request` (it refused the request), `service_permanent`,
   `grasp_proposal_failed`, `unavailable` (the vision process cannot be reached) or `timeout` (no answer within 120 s:
   `vision.connect(timeout=...)` gives a client with another).
-- **Time.** The calls block; they are served one at a time. Through the network the models cost a few hundred
-  milliseconds per call; the frames' transfer and ORA's measurement add some more.
+- **Time.** The calls block; they are served one at a time. Measured once on `stack_bowls`: `ground` 0.12 s,
+  `segment` 0.2 s, `grasps` 0.85 s (0.38 s of it the model).
 
 ## `vision.ground(frame, text, k=3)`
 
