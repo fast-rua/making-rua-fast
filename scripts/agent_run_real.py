@@ -171,8 +171,10 @@ PI_MODULES = os.environ.get("PI_MODULES") or os.path.join(REAL, "pi", "node_modu
 # --pi-profile: the model Pi runs on, and where it is reached. Only the model changes between profiles: the harness,
 # the request shape (reasoning_effort, temperature, max_tokens, a system message, streamed) and the prompt stay.
 PI_PROFILES = {
+    # temperature None: none is sent and the server's default applies, as Codex's requests leave it (stack_bowls,
+    # 2026-12-04: 12 of 15 runs at the server's default, 5 of 10 at 0.0; --temperature 0 for the old shape)
     "b200_dsk1017_low_16k": {"profile": "b200_dsk1017_low_16k", "model": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
-                             "reasoning_effort": "low", "temperature": 0.0, "max_tokens": 16384,
+                             "reasoning_effort": "low", "temperature": None, "max_tokens": 16384,
                              "context_window": 1048576, "stream": True, "system_role": "system",
                              "api": "openai-completions", "endpoint": "http://127.0.0.1:8100/v1",
                              "key_file": "~/.config/ora/pi-auth.json",
@@ -1701,10 +1703,11 @@ def main():
                          "request, scripts/agent/pi_context.js; 0: never)")
     ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
                     "always, the newest monitor* image)")
-    ap.add_argument("--context", choices=["baseline", "vnext"], default="baseline",
+    ap.add_argument("--context", choices=["baseline", "vnext"], default=None,
                     help="--agent pi: what each request carries of the session. baseline: pi_context.js's image "
                          "batches (--prune-images, --prune-keep); vnext: ORA's Context vNext ages older exchanges "
-                         "(scripts/agent/pi_context_vnext.js, ORA's files bound from $ORA_PIN; docs/SPEC.md 6.1)")
+                         "(scripts/agent/pi_context_vnext.js, ORA's files bound from $ORA_PIN; docs/SPEC.md 6.1). "
+                         "Default: vnext for --agent pi, baseline otherwise")
     ap.add_argument("--attach-views", action="store_true",
                     help="--agent pi: the images a bash command's [views] line names come back with that command's "
                          "result (scripts/agent/pi_views.js), instead of a read call each; AGENTS.md says so")
@@ -1776,6 +1779,8 @@ def main():
     attach_views = a.attach_views_max if a.attach_views else 0
     if attach_views:
         PI_EXTENSIONS = PI_EXTENSIONS + ["pi_views.js"]
+    if a.context is None:
+        a.context = "vnext" if a.agent == "pi" else "baseline"
     if a.context == "vnext" and not pi:
         ap.error("--context vnext is Pi's (--agent pi)")
     if a.context == "vnext":
