@@ -26,6 +26,7 @@ BOX_CENTER, BOX_HALF, BOX_TOP = (0.35, 0.05), 0.03, 0.04
 CGN_DEPTH_M = 0.1034
 ADAPTER = "ab" * 32
 NAMES = {"sam3": "segmentation", "contact_graspnet": "grasp_proposals"}
+ALL_NAMES = {**NAMES, "robotrack": "point_tracking"}
 
 
 def camera_T() -> np.ndarray:
@@ -90,8 +91,12 @@ class Services:
     flight at once, in all and per service (max_in_flight_by), and keeps each POST's body (`requests`: (service, path,
     body with its arrays decoded))."""
 
-    def __init__(self):
+    def __init__(self, with_robotrack: bool = False):
         self.models = {"segmentation": {"family": "sam3"}, "grasp_proposals": {"family": "contact_graspnet_pytorch"}}
+        self.active_names = dict(NAMES)
+        if with_robotrack:
+            self.models["point_tracking"] = {"family": "robotracker"}
+            self.active_names["robotrack"] = "point_tracking"
         self.delay_s, self.fail, self.schema = 0.0, False, None
         self.requests, self.in_flight, self.max_in_flight = [], 0, 0
         self.in_flight_by, self.max_in_flight_by = {}, {}
@@ -101,13 +106,13 @@ class Services:
         self.servers = {name: self._server(name) for name in self.models}
 
     def url(self, name: str) -> str:
-        return f"http://127.0.0.1:{self.servers[NAMES.get(name, name)].server_address[1]}"
+        return f"http://127.0.0.1:{self.servers[ALL_NAMES.get(name, name)].server_address[1]}"
 
     def urls(self) -> dict:
-        return {name: self.url(name) for name in NAMES}
+        return {name: self.url(name) for name in self.active_names}
 
     def spec(self) -> str:
-        return ",".join(f"{name}={self.url(name)}" for name in NAMES)
+        return ",".join(f"{name}={self.url(name)}" for name in self.active_names)
 
     def close(self):
         for s in self.servers.values():
@@ -119,6 +124,11 @@ class Services:
                 "started_unix_s": self.started, "adapter_sha256": ADAPTER}
 
     def health(self, name):
+        if name == "point_tracking":
+            return {"schema": "b200.robotrack.health.v1", "service": name, "model": "allenai/RoboTracker",
+                    "warmup_complete": True, "instance_id": f"mock-{name}", "pid": os.getpid(),
+                    "started_unix_s": self.started, "inference_size": [384, 512], "visible_threshold": 0.6,
+                    "limits": {"frames": 540, "points": 256, "query_frames": 8}}
         return {"schema": "ora.model-service.health.v1", "ready": True, "service": name, "model": self.models[name],
                 "warmup_complete": True, "load_count": 1, "adapter_sha256": ADAPTER, "protocol_version": 1,
                 "instance_id": f"mock-{name}", "started_unix_s": self.started, "pid": os.getpid(),
@@ -130,7 +140,7 @@ class Services:
         common = {"service_identity": self.identity(name), "model": self.models[name], "metrics": metrics,
                   "request_id": f"mock-{len(self.requests)}"}
         route = path.rsplit("/", 1)[-1]
-        if body.get("schema") != f"ora.model-service.{route}-request.v1":
+        if name != "point_tracking" and body.get("schema") != f"ora.model-service.{route}-request.v1":
             raise Refuse("request schema mismatch")
         schema = self.schema or f"ora.model-service.{route}.v1"
         if path == "/v1/ground-text":
@@ -185,6 +195,33 @@ class Services:
                                                                       np.float32)[:k]),
                     "input_regime": {"status": "region", "crop_points": len(scene_pts),
                                      "unique_points": len(np.unique(scene_pts, axis=0)), "input_points": 20000}}
+        if name == "point_tracking" and path == "/v1/track":
+            schema = self.schema or "b200.robotrack.track.v1"
+            raw_frames = body.get("frames")
+            if raw_frames is None and body.get("video") is None:
+                raise Refuse("give exactly one of frames, frames_npy, video")
+            pts = np.asarray(body.get("query_points"), dtype=np.float64)
+            qf = body.get("query_frames")
+            T = len(raw_frames) if raw_frames is not None else 8
+            if T < 2:
+                raise Refuse("need at least 2 frames")
+            if pts.ndim != 2 or pts.shape[1] != 2 or len(pts) < 1:
+                raise Refuse("query_points must be a non-empty list of finite [x, y]")
+            N = len(pts)
+            if not isinstance(qf, list) or len(qf) != N or any(not (0 <= int(i) < T) for i in qf):
+                raise Refuse("invalid query_frames")
+            tracks = np.zeros((T, N, 2), dtype=np.float64)
+            vis = np.ones((T, N), dtype=np.float64)
+            for j in range(N):
+                q = int(qf[j])
+                for t in range(T):
+                    dt = t - q
+                    tracks[t, j] = [pts[j, 0] + 2.0 * dt, pts[j, 1] - 1.0 * dt]
+                    if t < q:
+                        vis[t, j] = 0.0
+            return {"schema": schema, **common, "frame_indices": list(range(T)), "image_size": [H, W],
+                    "inference_size": [384, 512], "visible_threshold": 0.6,
+                    "tracks": tracks.tolist(), "visibility": vis.tolist()}
         return None
 
     def _server(self, name):

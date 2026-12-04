@@ -1711,8 +1711,8 @@ def main():
                          "vision.segment and vision.grasps, the models' answers as numpy, passed through by "
                          "scripts/vision_proxy.py outside the sandbox")
     ap.add_argument("--vision-services", default=os.environ.get("VISION_SERVICES"),
-                    help="--vision: the services' URLs, sam3=URL,contact_graspnet=URL (default $VISION_SERVICES, else "
-                         "scripts/vision_proxy.py's DEFAULT_SERVICES)")
+                    help="--vision: the services' URLs, sam3=URL,contact_graspnet=URL[,robotrack=URL] (default "
+                         "$VISION_SERVICES, else scripts/vision_proxy.py's DEFAULT_SERVICES)")
     ap.add_argument("--print", choices=["agents-md", "all"])
     a = ap.parse_args()
     if bool(a.task) == bool(a.sim):
