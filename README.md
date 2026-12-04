@@ -175,7 +175,7 @@ tests/      the driver, the API, the operator's requests, the dashboard and the 
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The processes, the control core, the control law, the guards |
 | [docs/DASHBOARD.md](docs/DASHBOARD.md) | The operator's dashboard |
 | [docs/RUNS.md](docs/RUNS.md) | What an episode and a robotd recording leave on disk |
-| [docs/ORA-PIN.md](docs/ORA-PIN.md) | ORA as a pinned library: `stack_bowls`' bowls, seeds and scoring, the vessel port and its collision bits, the front camera |
+| [docs/ORA-SOURCES.md](docs/ORA-SOURCES.md) | What was taken from ORA (no run-time dependency): `stack_bowls`' bowls, seeds and scoring, the vessel port and its collision bits, the front camera |
 
 The agent-facing files (`docs/MANUAL.md`, `docs/REAL_CELL.md`, `docs/AGENT_PLAYBOOK.md`,
 `scripts/agent/AGENTS.md.template`, and the code under `robot/` and `robotd/core/` that the agent can read) are as

@@ -91,7 +91,7 @@ def _meets(m, a, b, flex=False):
 
 @pytest.mark.parametrize("extra", ["cloth", "rope"])
 def test_collision_bits_walls_meet_all_a_rigid_object_meets_but_each_other(extra):
-    """The audit (docs/ORA-PIN.md): with two bowls, a block and a cloth (or a rope), a wall wedge meets exactly what
+    """The audit (docs/ORA-SOURCES.md): with two bowls, a block and a cloth (or a rope), a wall wedge meets exactly what
     its bowl's floor disc meets (the table, the floor, the arm links, the finger pads, the gripper housings, the other
     objects, the cloth or the rope) except another bowl's walls; the cloth pads no more than the disc or the block
     does; the seen mesh meets nothing."""

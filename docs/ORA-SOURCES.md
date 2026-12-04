@@ -1,59 +1,21 @@
-# ORA as a pinned library
+# What was taken from ORA
 
-The `stack_bowls` task (docs/SPEC.md, 3.4) took its bowls, their seeded start places and its scoring from ORA's
-YAM physics cell. Since 2026-12-04 it no longer reads the pin: they are this repository's own copy of ORA's at the pin
-(`tasks/stack_bowls_ora.py`), and `tests/test_stack_bowls.py` compares the copy and the ports below with fixtures ORA
-wrote at the pin (`tests/data/stack_bowls/`), not with a checkout. What this page says about the task's imports and its
-check is how it stood before. This page says which ORA, how it is installed, what is imported from it, what is ported
-from it, and how the ported bowls collide here.
+ora-async-pi does not depend on ORA (decided 2026-12-04): nothing imports ORA, no ORA checkout is needed at run time,
+and no ORA file is bound into the agent's sandbox. What came from ORA is either a fact (a dimension, a measured number)
+or a copy of ORA's code at `ad39f728e9a115f4816f291d2416a262864e770a` (`freemty/ora-dev`, "Merge pull request #356"),
+named at its source in the code and locked by fixtures ORA wrote at that commit:
 
-## The pin
+- `stack_bowls`' bowls, seeded start places, instruction and scoring: `tasks/stack_bowls_ora.py`, fixtures
+  `tests/data/stack_bowls/` (written by `scripts/dev/stack_bowls_fixtures.py --ora <checkout at the commit>`, the only
+  place an ORA checkout is read, and only to regenerate them);
+- the vessel builder and the front camera, below.
 
-ORA (`freemty/ora-dev`) at `ad39f728e9a115f4816f291d2416a262864e770a` (origin/main, "Merge pull request #356").
-`tasks/ora_pin.py` holds it as `PIN`. Moving the pin is a commit of its own, with the reason; then run
-`tests/test_stack_bowls.py`, which compares everything ported or copied below with the pinned ORA.
-
-## Installing it
-
-A checkout of ORA at the pin, outside anything the agent's sandbox mounts, named by `ORA_PIN` (default
-`$ROBOT_HOME/ora-pin`):
-
-```bash
-git -C <an ORA checkout> worktree add --detach $ROBOT_HOME/ora-pin ad39f728e   # or clone and check out the pin
-export ORA_PIN=$ROBOT_HOME/ora-pin                                             # in env.sh
-```
-
-It is **not** installed into the robot venv. The agent's sandbox mounts that venv read-only, and with it every
-directory the venv's `.pth` files and editable-install finders name (`scripts/agent_run.py`, `library_paths`). An
-editable install (`uv pip install --no-deps -e`) would therefore mount the ORA checkout into the sandbox, and a regular
-install would copy `ora` into the venv's site-packages: either way the agent could import ORA's scoring.
-
-Instead `tasks/ora_pin.load()` appends the checkout to `sys.path` of the process that asks for it (robotd building
-the `stack_bowls` scene or running its check; a test). It refuses a checkout that is not at the pin or that has
-changes to tracked files. No other task touches ORA, so robotd for any other scene needs no ORA checkout.
-`test_the_agent_sandbox_cannot_import_ora` checks that no path the sandbox mounts holds the checkout and that the
-venv's own Python cannot import `ora`.
-
-## What is imported
-
-Only ORA's pure modules, in robotd's process (the evaluator and the scene builder), never in the sandbox:
-
-| Module | Used for |
-|---|---|
-| `ora.environment.backends.yam.scenes` | the `stack_bowls` preset (bowl entries, task facts) and its seeded sampler, `build` |
-| `.scenes.checks` | `check` (the parts behind ORA's "6/6") and `things` |
-| `.scenes.rubrics` | `stack_bowls`, RoboCurve's level |
-| `.scene_objects` | `start_quat_xyzw` (and, through `checks`, the outline and nesting step) |
-| `.scene_look` | `MATERIALS`: the bowls' colours |
-| `ora.environment.controllers.yam_station` | the station's constants, through the modules above |
-
-Through `controllers/__init__.py` these also load `ora.contracts.*` and `controllers.motion_transaction`,
-`plan_validation` and `hybrid_motion`. Measured in the robot venv (Python 3.11, numpy 2.4): they load nothing outside
-the standard library but numpy, and no MuJoCo.
+Runs made while the fork still read ORA (vNext, the planner, the old vision proxy) replay and re-evaluate at the tag
+`archive/pre-ora-removal-20261204`.
 
 ## What is ported or copied
 
-Copied into this repository, each compared with the pin by a test:
+Copied into this repository, each compared with ORA's output at that commit by a fixture test:
 
 - **The vessel builder**, `robotd/robots/yam_station/vessel.py`: ORA's `_vessel`, `_lathe`, `_turned_volume`,
   `_capsule_ring` and `nesting_step_m` with their constants (`WALL_WEDGES` = 20, `SECTORS_SEEN` = 48,
@@ -124,10 +86,10 @@ models; only the walls' bits and the seen mesh's unused friction differ.
 
 ## The check
 
-`tasks/stack_bowls.check` runs in robotd's evaluator. It builds ORA's `world` (the bowls' ORA entries at their start
+`tasks/stack_bowls.check` runs in robotd's evaluator, on the copy in `tasks/stack_bowls_ora.py`. It builds ORA's `world` (the bowls' ORA entries at their start
 places, the table top, the arms' start as their rest) and `physics` (each bowl's pose from `backend.object_pose`,
-`[x, y, z, qx, qy, qz, qw]`), and calls `checks.check` with each arm's start and current joints, then
-`rubrics.stack_bowls`. `verdict.json` gets `success` (all six parts hold), `held` and `measured`, ORA's `parts`
+`[x, y, z, qx, qy, qz, qw]`), and calls the copied `check` with each arm's start and current joints, then
+the copied `rubrics.stack_bowls`. `verdict.json` gets `success` (all six parts hold), `held` and `measured`, ORA's `parts`
 (`one_stack`, `centred`, `rise`, `upright`, `base_flat`, `arms_back`, each with its value), the `rubric` (level,
-condition, detail, values), the bowls' `poses` and the `ora` pin. A stack built by hand reads 6/6 and level 1.0; the
+condition, detail, values), the bowls' `poses` and `source` (the copy and the ORA commit). A stack built by hand reads 6/6 and level 1.0; the
 bowls untouched read 3/6 (`upright`, `base_flat` and `arms_back` hold) and level 0.0.

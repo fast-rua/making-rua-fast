@@ -1,5 +1,5 @@
 """ORA's vessel builder (a bowl, a cup or a plate), ported so the station's bowls collide, nest and slide as in ORA's
-YAM physics cell (docs/ORA-PIN.md, "The vessel port").
+YAM physics cell (docs/ORA-SOURCES.md, "The vessel port").
 
 Ported from ORA `ad39f728e` (`ora/environment/backends/yam/scene_objects.py`): `_vessel`, `_lathe`, `_turned_volume`,
 `_capsule_ring` and `nesting_step_m`, with their constants. A vessel is a lathed shape:
@@ -17,7 +17,7 @@ Ported from ORA `ad39f728e` (`ora/environment/backends/yam/scene_objects.py`): `
 Upside down (`upside_down`), the wedges end a millimetre short of the rim instead and the vessel stands on
 `RIM_CAPSULES` capsules round its rim.
 
-One change from ORA: the walls' contact type is bit 8, not 2 (docs/ORA-PIN.md, "Collision bits"). In ORA bit 2 is one
+One change from ORA: the walls' contact type is bit 8, not 2 (docs/ORA-SOURCES.md, "Collision bits"). In ORA bit 2 is one
 that nothing takes; here bit 2 is the cloth's (the cloth, the cloth pads, the gripper housing boxes), and every object
 geom offers it to the cloth, so walls on bit 2 would touch each other and the cloth pads. Bit 8 is one nothing here
 takes. Pure: no MuJoCo at import.

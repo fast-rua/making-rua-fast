@@ -474,22 +474,14 @@ addition reports its size in AGENTS.md. Leaf code means:
 - context retention;
 - physical facts about the cell.
 
-Control flow means the Supervisor, typed tools, per-step observations, `wait`, and required sequences. For tools and the
-system prompt, the fork uses ORA's own modules and policy text from the pinned checkout (`ORA_PIN`), and writes only
-the adapter the fork's API needs. Where that means:
+Control flow means the Supervisor, typed tools, per-step observations, `wait`, and required sequences.
 
-- **Agent-side Python.** ORA's agent-side Python (`ora/agent/toolkit/` lib and tools) is bound read-only into the
-  sandbox, file by file, or, when it needs the trusted host, runs in the host-side proxy.
-- **Policy text.** ORA's policy text (`ora/policy/...`) is used by path, with its SHA-256 recorded.
-- **What stays hidden.** The scene checks and rubrics stay out of the sandbox.
-
-Each part reports what could not be reused and why.
-
-Self-built parts of the baseline (track A), to be replaced by ORA's where one exists:
-
-- `[views]` handling: by ORA's image attachment in 3e.
-- `pi_reports.js`/`pi_driver.py`: follow ORA's `play/background.ts` design. They stay until ORA's module can run
-  without ORA's Supervisor.
+**Since 2026-12-04 the fork does not depend on ORA** (the owner's decision): nothing imports ORA and no ORA file is
+bound into the sandbox. What the runs did not use was deleted (Context vNext's binding, the planner); what stays was
+rebuilt as thin primitives (vision: the models' raw answers, docs/VISION.md) or copied with its source named and locked
+by fixtures ORA wrote (`stack_bowls`' layout and scoring, docs/ORA-SOURCES.md). ORA remains a source of facts, never of
+control flow or behaviour rules. The rest of this section describes the plan as it stood before; runs made under it
+replay at `archive/pre-ora-removal-20261204`.
 
 The baseline takes upstream's agent side as it is. ORA's agent-side work comes in only in Phase 3, one part per
 arm. Nothing from ORA's typed code mode (`ora/agent/code_mode/typed/`, the `steps.*` queue, the `wait` tool,
