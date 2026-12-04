@@ -278,6 +278,24 @@ drops #12 and what is behind it. In an episode with a queue, each message carrie
 3.1 s in, command 3 (move)`) and what waits, in order; and when your turn ends while an action runs, a `[look N]` message
 brings the arms' state, every camera as one grid and those lines.
 
+**Telling yourself something now: `kernel.push`.** `kernel.push(text, images=None, cameras=False)` sends you a message
+at once, the way an action's report comes (into your running turn, or as a new turn), and stops nothing: the arms go
+on. `images` are image files (at most 4); `cameras=True` adds every camera as one grid as of now. Call it from an
+action's code while its arm moves, from a watch's check or a hook: "tell me when the gripper is 5 cm above the bowl,
+with the wrist view". At most one a second (a push sooner sends nothing and returns False); outside an episode it
+prints `[push N] ...` into the output instead.
+
+```python
+def descend(r):
+    h = r.move(G, ee="left", line=True, duration=4, wait=False)
+    while not h.done:
+        if r.state().ee["left"].T[2, 3] < rim_z + 0.05:
+            kernel.push("5 cm above the rim", cameras=True)   # the arm keeps moving
+            break
+        r.step(1)
+    h.result()
+```
+
 **Checking the next action from where the queue will leave the arms.** A check made while an action runs sees the arms
 where they are now, but the next action's moves are solved when they run, from where the running action ended.
 `r.reachable(cands, ee, after=...)`, `r.ik(T, ee, after=...)` and the ghosts (`o.ghost(arm, T, after=...)`,

@@ -1161,7 +1161,7 @@ class ActionEvents:
 
     def poll(self):
         try:
-            names = sorted(n for n in os.listdir(self.dir) if n.endswith(".json") and "-action-" in n)
+            names = sorted(n for n in os.listdir(self.dir) if n.endswith(".json") and ("-action-" in n or "-push-" in n))
         except OSError:
             return
         for n in names:
@@ -1233,7 +1233,7 @@ class ActionEvents:
     def pending(self) -> bool:
         """A report not yet delivered."""
         try:
-            return any(n.endswith(".json") and "-action-" in n for n in os.listdir(self.dir))
+            return any(n.endswith(".json") and ("-action-" in n or "-push-" in n) for n in os.listdir(self.dir))
         except OSError:
             return False
 
