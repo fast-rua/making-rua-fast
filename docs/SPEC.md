@@ -445,6 +445,19 @@ typed-interface rework.
 - **Phase 3d:** ORA's Context vNext retention (`ora-pi/src/context/vnext/`: aging by byte and token hysteresis,
   `age.min_saving_ratio` 0.1, so a cached prefix is rewritten rarely), ported as a second `context` extension and
   selected by flag. Measured by request bytes, prefix-cache hit rate as the endpoint reports it, and model time.
+  - **As built** (branch `phase3d-context`): `--context vnext` (default `baseline`). `scripts/agent/pi_context_vnext.js`
+    imports ORA's engine, timeline model and Pi view from the pin. They are bound into the sandbox file by file, each
+    checked against its sha256 (`scripts/context_vnext.py`; docs/ORA-PIN.md says what is imported and what is not).
+  - The configuration is the scheme `context_vnext_keep`. Once the endpoint counted a request at 100,000 input tokens
+    and 6 more exchanges have left the newest 6, every older exchange ages in one step. A result over 8,192 bytes
+    keeps its size only (`{"externalized":true,"result_bytes":N}`). A result whose whole text is a JSON object also
+    keeps its status fields; Pi's results are command output, so this is rare. An image becomes
+    `[image removed from the history: PATH]`. An aging that would save less than a tenth of the request waits.
+  - Images are vnext's: each image stays until its exchange ages. `pi_context.js`'s batches do not run. Operator
+    messages are never changed.
+  - Each request's record in `pi/driver.jsonl` has `context`: the event (the exchanges aged), the bytes before and
+    after, and whether the previous request's messages are its prefix. `scripts/decision_replay.py context` rebuilds
+    a run's requests in either setting, offline.
 
 ### 6.2 System prompt
 

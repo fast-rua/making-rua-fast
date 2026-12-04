@@ -72,6 +72,16 @@ limit's line. RUN/pi/ holds the Pi side: home/ (Pi's agent directory and its ses
 rpc.jsonl (the RPC stream both ways), driver.jsonl (each message's hand-over, each request's record and, with
 --attach-views, each bash call's attached images), requests.jsonl (the model proxy's), first-request.json, stderr.log, and with --dump-requests request-bodies/
 (every request's body as sent; scripts/decision_replay.py reads them).
+--context vnext (Phase 3d; default baseline, pi_context.js as above) puts scripts/agent/pi_context_vnext.js in
+pi_context.js's place: ORA's Context vNext (ora-pi/src/context/vnext/ of the pinned ORA, the scheme
+context_vnext_keep) ages older exchanges in what each request carries. Once the Provider counted a request at 100,000
+input tokens and 6 more exchanges have left the newest 6, every older exchange ages in one step: a result over 8,192
+bytes keeps its status fields and its size, an image becomes a line naming its file; nothing is aged when that would
+save less than a tenth of the request. Images are vnext's (each stays until its exchange ages); pi_context.js's batches
+and --prune-* do not apply. ORA's files are bound read-only into the sandbox file by file (/opt/harness/ora-vnext/),
+each checked against its sha256 first (scripts/context_vnext.py ORA_FILES). Each request's record in driver.jsonl has
+`context`: the exchanges aged or folded, bytes before and after, and whether the previous request's messages are its
+prefix; meta.json pi.context records the pin, the files and the configuration.
 meta.json records the model id the endpoint reports, the request shape, the SHA-256 of AGENTS.md, of Pi's system
 prompt (from the first request) and of the client tree, a key audit (the key in no sandbox process and no run file)
 and robotd's developer flag (dev_truth, which must be off). --agent pi-standin probes that sandbox with
@@ -178,6 +188,7 @@ PI_PROFILE = PI_PROFILES["b200_dsk1017_low_16k"]          # --pi-profile replace
 PI_ENDPOINT, PI_KEY_FILE, PI_KEY_NAME = PI_PROFILE["endpoint"], PI_PROFILE["key_file"], PI_PROFILE["key_name"]
 PI_EXTENSIONS = ["pi_reports.js", "pi_context.js", "pi_guard.js", "pi_timeout.js", "pi_length.js"]
 PI_KEEP_MONITOR_IMAGES = 1                               # with --prune-keep's newest images (pi_context.js)
+PI_CONTEXT_VNEXT = "pi_context_vnext.js"                 # --context vnext: in pi_context.js's place (it imports it)
 # AGENTS.md for Pi: Codex's, changed only where it names Codex or its tools (the exec cell and view_image, the image
 # detail, the moves to a fresh thread, yield_time_ms): Pi's bash returns when its command ends, a [views] path is
 # opened with read, and after many images the older ones become notes (pi_context.js, in batches as Codex's driver)
@@ -782,13 +793,15 @@ def codex_config_one_layer(llm: dict, tier: str | None = None, summary: str = "n
 def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, standin: bool,
                  recordings: str | None = None, events: str | None = None, staggered: bool = False,
                  pi: bool = False, prune: tuple = (20, 4), attach_views: int = 0, planner: bool = False,
-                 vision: bool = False, planner_binds: list | None = None) -> list:
+                 vision: bool = False, planner_binds: list | None = None, context: dict | None = None) -> list:
     """agent_run.py's bwrap command, for one layer: the system bwrap, programs run directly, the camera socket, the
     camera recordings (read-only at RECORDINGS), ffmpeg first on PATH and (events: the sandbox's path of the push's
     directory) ROBOT_KERNEL_EVENTS. pi: agent_run.py's Pi sandbox (--agent pi; pi-standin with standin), less its
     command shell and its extensions: Pi's own bash runs commands here, as Codex does in one layer, and the
     extensions are PI_EXTENSIONS, with their settings in the environment (prune: --prune-images and --prune-keep,
-    for pi_context.js; attach_views: --attach-views-max, for pi_views.js, when --attach-views put it in the list)."""
+    for pi_context.js; attach_views: --attach-views-max, for pi_views.js, when --attach-views put it in the list;
+    context: --context vnext's {"binds", "env"}, ORA's files and pi_context_vnext.js's settings, with pi_context.js
+    bound as the module it imports)."""
     if pi:
         saved = ar.PI_MODULES
         ar.PI_MODULES = PI_MODULES
@@ -814,6 +827,12 @@ def sandbox_argv(run, tmp, inner, stop_r, host_log, password, models, llm, stand
                "ORA_PI_WRITE_ROOTS": f"{ar.WS}:/tmp", "ORA_PI_BASH_TIMEOUT_S": str(ar.PI_BASH_TIMEOUT_S)}
         if "pi_views.js" in PI_EXTENSIONS:
             env["ORA_PI_ATTACH_VIEWS_MAX"] = str(attach_views)
+        if context:                                      # --context vnext: no batches; ORA's files and the settings
+            binds += ["--ro-bind", os.path.join(ar.HERE, "pi_context.js"), f"{ar.HARNESS}/pi_context.js",
+                      *context["binds"]]
+            for k_ in ("ORA_PI_PRUNE_AFTER", "ORA_PI_KEEP_IMAGES", "ORA_PI_KEEP_MONITOR_IMAGES"):
+                env.pop(k_)
+            env.update(context["env"])
         a = a[:i] + binds + a[i:i + 1] + [x for k_, v in env.items() for x in ("--setenv", k_, v)] + a[i + 1:]
         standin = False                                  # its own probe, bound above
     else:
@@ -887,6 +906,8 @@ def pi_info() -> dict:
             "modules": PI_MODULES,
             "extensions": {n: hashlib.sha256(open(os.path.join(ar.HERE, n), "rb").read()).hexdigest()
                            for n in PI_EXTENSIONS},
+            **({"extension_modules": {"pi_context.js": hashlib.sha256(open(os.path.join(
+                ar.HERE, "pi_context.js"), "rb").read()).hexdigest()}} if PI_CONTEXT_VNEXT in PI_EXTENSIONS else {}),
             "driver": hashlib.sha256(open(os.path.join(ar.HERE, "pi_driver.py"), "rb").read()).hexdigest()}
 
 
@@ -1553,7 +1574,8 @@ class ActionEvents:
 
 # ------------------------------------------------------------------------------------------------ the episode
 def main():
-    global PI_PROFILE, PI_EXTENSIONS                     # --pi-profile chooses it; --attach-views adds pi_views.js
+    global PI_PROFILE, PI_EXTENSIONS                     # --pi-profile chooses it; --attach-views adds pi_views.js,
+    #                                                      --context vnext swaps pi_context.js
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", choices=sorted(real_yam.TASKS), help="a real-cell task (tasks/real_yam.py)")
     ap.add_argument("--sim", metavar="SCENE", help="instead of the cell: a simulated station running this task's scene "
@@ -1659,6 +1681,10 @@ def main():
                          "request, scripts/agent/pi_context.js; 0: never)")
     ap.add_argument("--prune-keep", type=int, default=4, metavar="N", help="the newest images a prune keeps (and, "
                     "always, the newest monitor* image)")
+    ap.add_argument("--context", choices=["baseline", "vnext"], default="baseline",
+                    help="--agent pi: what each request carries of the session. baseline: pi_context.js's image "
+                         "batches (--prune-images, --prune-keep); vnext: ORA's Context vNext ages older exchanges "
+                         "(scripts/agent/pi_context_vnext.js, ORA's files bound from $ORA_PIN; docs/SPEC.md 6.1)")
     ap.add_argument("--attach-views", action="store_true",
                     help="--agent pi: the images a bash command's [views] line names come back with that command's "
                          "result (scripts/agent/pi_views.js), instead of a read call each; AGENTS.md says so")
@@ -1720,6 +1746,10 @@ def main():
     attach_views = a.attach_views_max if a.attach_views else 0
     if attach_views:
         PI_EXTENSIONS = PI_EXTENSIONS + ["pi_views.js"]
+    if a.context == "vnext" and not pi:
+        ap.error("--context vnext is Pi's (--agent pi)")
+    if a.context == "vnext":
+        PI_EXTENSIONS = [PI_CONTEXT_VNEXT if n == "pi_context.js" else n for n in PI_EXTENSIONS]
     if pi and (a.exec or a.effort or a.llm_model or tier):
         ap.error("--agent pi runs the provider profile PI_PROFILE in RPC mode: no --exec, --effort, --llm-model or "
                  "service tier")
@@ -1762,6 +1792,15 @@ def main():
             planner_service.ora_files()
         except (RuntimeError, OSError, subprocess.CalledProcessError) as e:
             ap.error(f"--planner: {e}")
+    context = None
+    if a.context == "vnext":                             # ORA's files for the extension, checked before anything
+        import context_vnext
+        try:
+            context = {"binds": context_vnext.sandbox_binds(),
+                       "env": context_vnext.extension_env(PI_PROFILE["context_window"], PI_PROFILE["max_tokens"])}
+            context_meta = context_vnext.meta(PI_PROFILE["context_window"], PI_PROFILE["max_tokens"])
+        except (RuntimeError, OSError, ValueError, KeyError) as e:
+            ap.error(f"--context vnext: {e}")
     report = None
     if a.vision:
         a.vision_python = vision_python(a.vision_python)
@@ -1870,8 +1909,11 @@ def main():
                        "prompt": a.prompt, "settings": pi_settings(a.pi_retries), "models": pi_models("<token>"),
                        "steering": {"inbox": "steer/inbox.jsonl", "linger_s": a.linger_s,
                                     "driver": "scripts/agent/pi_driver.py"} if steer else None,
-                       "images": {"prune_after": a.prune_images, "keep": a.prune_keep,
-                                  "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"},
+                       "images": ({"prune_after": a.prune_images, "keep": a.prune_keep,
+                                   "keep_monitor": PI_KEEP_MONITOR_IMAGES, "how": "pi_context.js: batches, as Codex's"}
+                                  if context is None else {"how": context_meta["images"]}),
+                       "context": ({"setting": "baseline", "extension": "scripts/agent/pi_context.js"}
+                                   if context is None else context_meta),
                        "attach_views": {"on": bool(attach_views), "max": attach_views or None,
                                         "how": "pi_views.js: tool_result, images appended" if attach_views else None},
                        "bash_default_timeout_s": ar.PI_BASH_TIMEOUT_S, "auto_compaction": False,
@@ -1976,7 +2018,7 @@ def main():
                             a.agent in ("standin", "pi-standin", "vision-standin", "planner-standin"), cams_dir,
                             events=f"{ar.WS}/.robot/events" if push else None, staggered=a.staggered, pi=pi,
                             prune=(a.prune_images, a.prune_keep), attach_views=attach_views, planner=a.planner, vision=a.vision,
-                            planner_binds=planner_binds)
+                            planner_binds=planner_binds, context=context)
         ar.write_json(os.path.join(run, "sandbox", "bwrap.json"), [x.replace(password, "<password>") for x in argv])
         have = list(desc.get("cameras") or WITNESS_CAMERAS)   # the cameras this cell has
         wcams = [c for c in WITNESS_CAMERAS if c in have] or have[:2]
@@ -2146,6 +2188,7 @@ def main():
                             "program_events": stats["program_events"],
                             "action_pushes": action_events.log if action_events is not None else None,
                             "pi_views": stats["views"] if attach_views else None,
+                            "pi_context": stats["context"] if context is not None else None,
                             "deliveries": delivery_summary(stats["operator_messages"] + stats["program_events"],
                                                            action_events.log if action_events is not None else [])}
                            if driver is not None else {}))
