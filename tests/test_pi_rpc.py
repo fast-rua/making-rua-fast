@@ -335,10 +335,10 @@ def test_a_long_session_ages_older_exchanges(tmp_path):
     assert "[views attached: 2 images below, in the order listed]" in texts[4]
     assert texts[9].endswith("[image removed from the history: views/e.png]")
     users = [m for m in last if m.get("role") == "user"]
-    operator = next(m for m in users if any(c.get("text") == "[operator] look at this" for c in m["content"]
+    operator = next(m for m in users if any(str(c.get("text", "")).endswith("[operator] look at this") for c in m["content"]
                                             if isinstance(c, dict)))
     assert [c["type"] for c in operator["content"]] == ["text", "image_url"]
-    report = next(m for m in users if any(c.get("text") == "[action 1] done" for c in m["content"]
+    report = next(m for m in users if any(str(c.get("text", "")).endswith("[action 1] done") for c in m["content"]
                                           if isinstance(c, dict)))
     assert report["content"][1] == {"type": "text", "text": f"[image removed from the history: {views / 'd.png'}]"}
     assert R.image_count({"messages": last}) == 1          # the operator's only

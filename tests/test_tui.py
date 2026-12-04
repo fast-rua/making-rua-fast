@@ -347,7 +347,7 @@ def test_a_typed_line_reaches_the_agent_through_pi_drivers_inbox(tmp_path):
     drv = PiDriver(pi, str(tmp_path / "d.jsonl"), str(tmp_path / "r.jsonl"), inbox, "x", "/workspace")
     try:
         drv.poll_inbox()
-        assert [r["text"] for r in drv.reports.values()] == ["put the white one on top"]
+        assert [r["text"].split("] ", 1)[1] for r in drv.reports.values()] == ["put the white one on top"]
         assert drv.stats["operator_messages"][0]["source"] == "operator"
     finally:
         drv.close()

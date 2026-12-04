@@ -100,6 +100,7 @@ class PiDriver:
         self.events = open(events_path, "a")
         self.raw = open(raw_path, "a")
         self.inbox_path, self.inbox_pos = inbox_path, 0
+        self.rec_start = None                   # the recordings' start_wall (the launcher sets it): rec_t in stamps
         self.lock = threading.RLock()              # the state below
         self.wlock = threading.Lock()              # Pi's stdin and the logs
         self.ids = itertools.count(1)
@@ -389,10 +390,19 @@ class PiDriver:
         d = self.request({"type": "prompt", "message": self.prompt})
         self._note("prompt", disposition=d.get("disposition"))
 
-    def deliver(self, text: str, source: str = "operator", images: list | None = None, detail: str = "auto") -> dict:
+    def stamp(self, source: str, wall: float) -> str:
+        """The time a message was written, for the agent: wall clock and, with recordings, rec_t (s since they began)."""
+        lt = time.localtime(wall)
+        t = time.strftime("%H:%M:%S", lt) + f".{int((wall % 1) * 10)}"
+        rec = f", rec_t {wall - self.rec_start:.1f} s" if self.rec_start else ""
+        return f"[{'operator ' if source == 'operator' else ''}{t}{rec}] "
+
+    def deliver(self, text: str, source: str = "operator", images: list | None = None, detail: str = "auto",
+                wall: float | None = None) -> dict:
         """A message for the agent: into its pending list, handed over at Pi's next boundary or as a new turn (module
         docstring). images: files as the sandbox sees them (the extension reads them). detail is Codex's and has no
         effect here. Returns the message's record, which is updated in place as Pi takes it."""
+        text = self.stamp(source, wall if wall is not None else time.time()) + text
         with self.lock:
             rid = next(self.next_report)
             rec = {"report": rid, "source": source, "received": round(time.time(), 3), "delivered": None,
@@ -419,12 +429,14 @@ class PiDriver:
             while b"\n" in data:
                 line, data = data.split(b"\n", 1)
                 self.inbox_pos += len(line) + 1
+                wall = None
                 try:
-                    text = (json.loads(line) or {}).get("text", "").strip()
+                    msg = json.loads(line) or {}
+                    text, wall = msg.get("text", "").strip(), msg.get("wall")
                 except ValueError:
                     text = line.decode("utf-8", "replace").strip()
                 if text:
-                    self.deliver(text)
+                    self.deliver(text, wall=wall if isinstance(wall, (int, float)) else None)
         with self.lock:
             now = time.time()
             if self.state == "idle":

@@ -288,7 +288,8 @@ REAL_RECORDINGS = (
     "  camera, each frame's wall time in `frames.csv`), and colour with depth, K and pose a few times a second\n"
     "  (`rgbd/`); `robot.recording` reads them by time (`cameras_at` gives frames as `r.cameras()` does, for\n"
     "  `robot.viz`), and `ffmpeg` is on `PATH`. Try a check on moments that went well and moments that went badly\n"
-    "  before the program relies on it.\n")
+    "  before the program relies on it. Every message and report that comes to you begins with the wall time it was\n"
+    "  written and `rec_t`, its seconds since the recordings began (`index.json`'s `start_wall`).\n")
 REAL_PYTHONS = (
     "- **Python** (nothing can be installed; `PYTHONPATH` is `{code}`, so it can `import robot`):\n"
     "  `{python}` (first on `PATH`, as `python`): numpy, scipy, OpenCV (`cv2`), mujoco, mink, ruckig, pillow. No\n"
@@ -2084,6 +2085,10 @@ def main():
         if steer and pi:                                 # the driver speaks Pi's RPC; its stats are these
             driver = PiDriver(agent, os.path.join(run, "pi", "driver.jsonl"), os.path.join(run, "pi", "rpc.jsonl"),
                               inbox, a.prompt, ar.WS, a.linger_s)
+            try:                                         # messages carry rec_t: seconds since the recordings began
+                driver.rec_start = json.load(open(os.path.join(cams_dir, "index.json")))["start_wall"] if cams_dir else None
+            except (OSError, ValueError, KeyError, NameError):
+                driver.rec_start = None
             stats = driver.stats
             driver.start()
             reader = None
