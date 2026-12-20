@@ -197,7 +197,13 @@ def _save_ticks(path: str, cols: dict) -> None:
 
 
 def load_ticks(run_dir: str) -> dict:
-    """All recorded ticks of a run, joined in time order: {column: array}."""
+    """Join columns in time order, keeping sparse samples only from parts that recorded them."""
     tick_dir = os.path.join(run_dir, "ticks")
-    parts = [np.load(os.path.join(tick_dir, f)) for f in sorted(os.listdir(tick_dir)) if f.endswith(".npz")]
-    return {k: np.concatenate([p[k] for p in parts]) for k in (parts[0].files if parts else [])}
+    columns = {}
+    for filename in sorted(os.listdir(tick_dir)):
+        if not filename.endswith(".npz"):
+            continue
+        with np.load(os.path.join(tick_dir, filename)) as part:
+            for name in part.files:
+                columns.setdefault(name, []).append(part[name])
+    return {name: np.concatenate(values) for name, values in columns.items()}
